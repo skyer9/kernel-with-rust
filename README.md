@@ -1,2 +1,140 @@
 # kernel-with-rust
-Learn kernel with rust on raspberry pi
+
+**Raspberry Pi 3**에서 직접 동작하는 Rust 교육용 커널입니다.
+운영체제 없이(bare-metal) 전원이 켜진 직후의 CPU를 Rust로 다루면서, 커널이 하는 일을 처음부터 하나씩 만들어 봅니다.
+
+## 기능
+
+| 버전 | 기능 | 상태 |
+|---|---|---|
+| **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 계획 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+
+v0.1을 실행하면 시리얼 터미널에 다음과 같이 출력됩니다.
+
+```
+kernel-with-rust v0.1.0
+  exception level : EL2
+  timer frequency : 19200000 Hz
+
+shutting down in 10s...
+shutting down in 9s...
+...
+shutting down in 1s...
+uptime 12.345s, bye!
+```
+
+- **QEMU:** 출력이 끝나면 QEMU 프로세스가 종료됩니다.
+- **실기기:** 출력이 끝나면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
+
+## 준비물
+
+**소프트웨어 (Windows)**
+
+```powershell
+winget install Rustlang.Rustup
+winget install SoftwareFreedomConservancy.QEMU
+```
+
+설치한 뒤에는 터미널과 VS Code를 다시 실행해야 PATH가 반영됩니다.
+크로스 컴파일 타깃(`aarch64-unknown-none-softfloat`)과 `llvm-tools`는 [rust-toolchain.toml](rust-toolchain.toml)에 적혀 있어서, 첫 빌드 때 rustup이 자동으로 설치합니다.
+
+**하드웨어 (실기기에서 실행할 때)**
+
+- Raspberry Pi 3B 또는 3B+
+- microSD 카드 (FAT32로 포맷)
+- USB-TTL 시리얼 케이블 (3.3V): 파이 GPIO14(TX) → 케이블 RX, GPIO15(RX) → 케이블 TX, GND → GND
+- 시리얼 터미널 프로그램 (PuTTY 등): 115200 baud, 8N1
+
+## 사용법
+
+```powershell
+cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 출력은 현재 터미널에 나옴
+cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
+cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
+```
+
+`cargo xtask qemu` 뒤에 붙인 인자는 QEMU에 그대로 전달됩니다 (예: `cargo xtask qemu -d int`).
+QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QEMU`로 경로를 직접 지정할 수도 있습니다.
+
+### 실기기용 SD 카드 만들기
+
+1. SD 카드를 FAT32로 포맷합니다.
+2. [raspberrypi/firmware/boot](https://github.com/raspberrypi/firmware/tree/master/boot)에서 `bootcode.bin`, `start.elf`, `fixup.dat`를 받아 SD 카드에 복사합니다.
+3. `cargo xtask deploy <SD카드 드라이브>`를 실행합니다. 펌웨어 파일이 빠져 있으면 경고가 나옵니다.
+4. 시리얼 케이블을 연결하고 터미널을 연 뒤 전원을 넣습니다.
+
+## 작동 원리
+
+### 1. 부팅 ([kernel/src/arch/aarch64/boot.s](kernel/src/arch/aarch64/boot.s))
+
+1. 전원이 들어오면 ARM CPU가 아니라 **GPU(VideoCore)** 가 먼저 깨어납니다. GPU는 `bootcode.bin` → `start.elf` 순서로 펌웨어를 실행합니다.
+2. 펌웨어가 [boot/config.txt](boot/config.txt)를 읽습니다. `arm_64bit=1`이므로 `kernel8.img`를 메모리 `0x80000`에 올리고 ARM 코어 4개를 깨웁니다.
+3. 코어들은 **EL2 권한에서, MMU와 캐시가 꺼진 상태로** `_start`부터 실행합니다.
+4. `_start`는 다음 순서로 Rust 코드가 돌 수 있는 환경을 만듭니다.
+   - `MPIDR_EL1`로 코어 번호를 확인해서 코어 1~3은 `wfe` 루프에 재웁니다.
+   - `.bss` 영역을 0으로 채웁니다. Rust는 0으로 초기화된 전역 변수를 이 영역에 두기 때문입니다.
+   - 스택 포인터를 `0x80000`으로 설정합니다. 스택은 커널 이미지 아래쪽으로 자랍니다.
+   - `_start_rust` → `kernel_main`으로 점프합니다.
+
+메모리 배치는 링커 스크립트 [kernel/link.ld](kernel/link.ld)가 정합니다. `_start`가 반드시 `0x80000`에 오도록 맨 앞에 배치합니다.
+
+### 2. 시리얼 출력 ([kernel/src/drivers/](kernel/src/drivers/))
+
+- **MMIO:** 주변장치는 특정 메모리 주소에 매핑되어 있습니다. BCM2837에서는 `0x3F00_0000`부터입니다. `read_volatile`/`write_volatile`로 그 주소를 읽고 쓰면 장치를 제어할 수 있습니다 (`mmio.rs`).
+- **GPIO:** GPIO14/15 핀의 기능을 ALT0로 바꿔 PL011 UART에 연결합니다 (`gpio.rs`).
+- **PL011 UART:** 통신 속도(115200)와 데이터 형식(8N1)을 설정하고, 송신 FIFO가 비면 한 바이트씩 씁니다 (`uart_pl011.rs`).
+- **console:** `core::fmt::Write`를 구현해서 `println!` 매크로로 서식 있는 문자열을 출력합니다.
+
+### 3. 시간 재기 ([kernel/src/arch/aarch64/timer.rs](kernel/src/arch/aarch64/timer.rs))
+
+ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가하는 카운터이고, `CNTFRQ_EL0`는 그 주파수입니다 (실기기 19.2MHz, QEMU 62.5MHz).
+`경과 시간 = 카운터 증가량 / 주파수`로 계산해서 1초 대기를 10번 반복합니다.
+
+### 4. 종료 ([kernel/src/bsp/raspberrypi/power.rs](kernel/src/bsp/raspberrypi/power.rs))
+
+라즈베리파이에는 소프트웨어로 전원을 끊는 회로가 없습니다. 그래서 환경별로 다르게 처리하고, cargo feature로 고릅니다.
+
+- **실기기 (기본):** 워치독의 리셋 상태 레지스터(`PM_RSTS`)에 "partition 63"을 기록한 뒤 워치독 리셋을 일으킵니다. 펌웨어는 이 값을 보고 커널을 다시 부팅하지 않고 멈춥니다. Linux가 쓰는 것과 같은 방법입니다.
+- **QEMU (`--features qemu`):** semihosting의 `SYS_EXIT` 호출로 QEMU 프로세스를 종료합니다. `cargo xtask qemu`가 이 feature를 자동으로 켭니다.
+
+### 5. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
+
+1. `cargo build --target aarch64-unknown-none-softfloat`로 ELF 파일을 만듭니다.
+   - `softfloat` 타깃은 부동소수점/SIMD 명령을 만들지 않습니다. 그래서 FPU를 따로 켜지 않아도 안전합니다.
+2. Rust에 포함된 `llvm-objcopy`로 ELF를 raw 바이너리(`kernel8.img`)로 변환합니다. 펌웨어는 ELF를 해석하지 못하고 파일을 메모리에 그대로 복사하기 때문입니다.
+
+## 프로젝트 구조
+
+```
+kernel-with-rust/
+├─ Cargo.toml              workspace (kernel, xtask)
+├─ rust-toolchain.toml     Rust 버전, 타깃, 컴포넌트 고정
+├─ .cargo/config.toml      `cargo xtask` 별칭
+├─ boot/config.txt         Raspberry Pi 펌웨어 설정
+├─ kernel/
+│  ├─ build.rs             링커 스크립트 연결
+│  ├─ link.ld              메모리 배치 (0x80000 시작)
+│  └─ src/
+│     ├─ main.rs           kernel_main: v0.1 시나리오
+│     ├─ panic.rs          패닉 처리
+│     ├─ console/          print!/println!
+│     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
+│     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
+│     └─ drivers/          mmio, gpio, uart_pl011
+├─ xtask/                  빌드/실행/배포 도우미
+└─ docs/ROADMAP.md         v0.2 이후 계획
+```
+
+**`arch`와 `bsp`를 나눈 이유:** CPU 아키텍처(AArch64)에만 의존하는 코드와 보드(Raspberry Pi 3)에만 의존하는 코드를 분리했습니다. 나중에 다른 보드를 지원할 때 `bsp`만 바꾸면 됩니다.
+
+## 다음 단계
+
+v0.2에서는 모니터와 USB 키보드를 붙입니다. Pi 3의 USB는 DWC2 컨트롤러와 보드 내장 허브(LAN9514)를 거쳐야 해서, USB 호스트 드라이버와 허브 드라이버를 모두 직접 작성합니다.
+단계별 계획은 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
+
+## 참고 자료
+
+- [rust-embedded/rust-raspberrypi-OS-tutorials](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials)
+- BCM2837 ARM Peripherals 데이터시트 (BCM2835 문서와 대부분 같고, 주소만 `0x3F` 기준)
+- [Raspberry Pi config.txt 문서](https://www.raspberrypi.com/documentation/computers/config_txt.html)
