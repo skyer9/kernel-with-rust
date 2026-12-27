@@ -17,7 +17,7 @@ mod panic;
 use arch::{cpu, timer};
 use bsp::power;
 use core::time::Duration;
-use drivers::uart_pl011::Pl011;
+use drivers::{mailbox, uart_pl011::Pl011};
 
 const SHUTDOWN_DELAY_SECS: u64 = 10;
 
@@ -28,6 +28,7 @@ fn kernel_main() -> ! {
     println!("kernel-with-rust v{}", env!("CARGO_PKG_VERSION"));
     println!("  exception level : EL{}", cpu::current_el());
     println!("  timer frequency : {} Hz", timer::frequency());
+    print_board_info();
     println!();
 
     for remaining in (1..=SHUTDOWN_DELAY_SECS).rev() {
@@ -40,4 +41,20 @@ fn kernel_main() -> ! {
     Pl011::flush();
 
     power::power_off()
+}
+
+/// 메일박스로 펌웨어에 물어본 보드 정보를 출력한다.
+fn print_board_info() {
+    match mailbox::board_revision() {
+        Ok(revision) => println!("  board revision  : {revision:#x}"),
+        Err(e) => println!("  board revision  : error: {e}"),
+    }
+    match mailbox::arm_memory() {
+        Ok(memory) => println!(
+            "  ARM memory      : {} MiB at {:#x}",
+            memory.size / (1024 * 1024),
+            memory.base
+        ),
+        Err(e) => println!("  ARM memory      : error: {e}"),
+    }
 }

@@ -23,3 +23,10 @@ pub fn wait_forever() -> ! {
         unsafe { asm!("wfe", options(nomem, nostack)) };
     }
 }
+
+/// 앞선 메모리 접근이 모두 끝날 때까지 기다린다.
+/// GPU처럼 메모리를 함께 쓰는 장치와 순서를 맞출 때 필요하다.
+pub fn data_sync_barrier() {
+    // SAFETY: 배리어는 순서만 강제한다. nomem을 쓰지 않아 컴파일러의 재배치도 막는다.
+    unsafe { asm!("dsb sy", options(nostack)) };
+}

@@ -8,14 +8,16 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 계획 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.1 메일박스 완료 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
-v0.1을 실행하면 시리얼 터미널에 다음과 같이 출력됩니다.
+현재 코드를 실행하면 시리얼 터미널에 다음과 같이 출력됩니다.
 
 ```
 kernel-with-rust v0.1.0
   exception level : EL2
   timer frequency : 19200000 Hz
+  board revision  : 0xa02082
+  ARM memory      : 948 MiB at 0x0
 
 shutting down in 10s...
 shutting down in 9s...
@@ -98,7 +100,12 @@ ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가
 - **실기기 (기본):** 워치독의 리셋 상태 레지스터(`PM_RSTS`)에 "partition 63"을 기록한 뒤 워치독 리셋을 일으킵니다. 펌웨어는 이 값을 보고 커널을 다시 부팅하지 않고 멈춥니다. Linux가 쓰는 것과 같은 방법입니다.
 - **QEMU (`--features qemu`):** semihosting의 `SYS_EXIT` 호출로 QEMU 프로세스를 종료합니다. `cargo xtask qemu`가 이 feature를 자동으로 켭니다.
 
-### 5. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
+### 5. 메일박스 ([kernel/src/drivers/mailbox.rs](kernel/src/drivers/mailbox.rs))
+
+GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼를 만들고 그 주소를 메일박스 레지스터에 쓰면, 펌웨어가 같은 버퍼에 응답을 채워 줍니다.
+지금은 보드 리비전과 메모리 크기를 조회합니다. 메모리 크기는 GPU에 할당된 몫을 뺀 값이라 환경마다 다릅니다 (QEMU는 960 MiB).
+
+### 6. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
 
 1. `cargo build --target aarch64-unknown-none-softfloat`로 ELF 파일을 만듭니다.
    - `softfloat` 타깃은 부동소수점/SIMD 명령을 만들지 않습니다. 그래서 FPU를 따로 켜지 않아도 안전합니다.
@@ -116,12 +123,12 @@ kernel-with-rust/
 │  ├─ build.rs             링커 스크립트 연결
 │  ├─ link.ld              메모리 배치 (0x80000 시작)
 │  └─ src/
-│     ├─ main.rs           kernel_main: v0.1 시나리오
+│     ├─ main.rs           kernel_main: 전체 시나리오
 │     ├─ panic.rs          패닉 처리
 │     ├─ console/          print!/println!
 │     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
 │     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
-│     └─ drivers/          mmio, gpio, uart_pl011
+│     └─ drivers/          mmio, gpio, mailbox, uart_pl011
 ├─ xtask/                  빌드/실행/배포 도우미
 └─ docs/ROADMAP.md         v0.2 이후 계획
 ```
