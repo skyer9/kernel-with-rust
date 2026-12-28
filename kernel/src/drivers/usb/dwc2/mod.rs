@@ -4,6 +4,8 @@
 //! 포트는 하나(루트 포트)이고, Pi 3B 실기기에서는 여기에 보드 내장 허브가 연결되어 있다.
 
 mod channel;
+mod interrupts;
+mod split;
 
 use super::Speed;
 use crate::arch::timer;

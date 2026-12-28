@@ -2,7 +2,7 @@
 
 use super::dwc2::Dwc2;
 use super::protocol::{self, ConfigurationHeader, DeviceDescriptor, Interface, SetupPacket};
-use super::{ControlPipe, Speed, TransferError};
+use super::{ControlPipe, Link, Speed, TransferError};
 use crate::arch::timer;
 use core::fmt;
 use core::time::Duration;
@@ -19,6 +19,9 @@ pub enum Error {
     Transfer(&'static str, TransferError),
     /// 장치가 잘못된 디스크립터를 보냈다.
     InvalidDescriptor(&'static str),
+    /// 허브의 포트가 리셋 뒤에 활성화되지 않았다.
+    PortReset,
+    TooManyDevices,
 }
 
 impl fmt::Display for Error {
@@ -26,11 +29,14 @@ impl fmt::Display for Error {
         match self {
             Self::Transfer(step, e) => write!(f, "{step}: {e}"),
             Self::InvalidDescriptor(name) => write!(f, "invalid {name} descriptor"),
+            Self::PortReset => write!(f, "port reset failed"),
+            Self::TooManyDevices => write!(f, "too many devices"),
         }
     }
 }
 
 pub struct UsbDevice {
+    pub pipe: ControlPipe,
     pub descriptor: DeviceDescriptor,
     configuration: [u8; MAX_CONFIGURATION],
     configuration_len: usize,
@@ -38,12 +44,12 @@ pub struct UsbDevice {
 
 impl UsbDevice {
     /// 방금 리셋된 장치에 `address`를 배정하고 설정까지 마친다.
-    pub fn enumerate(usb: &mut Dwc2, speed: Speed, address: u8) -> Result<Self, Error> {
+    pub fn enumerate(usb: &mut Dwc2, link: Link, address: u8) -> Result<Self, Error> {
         let mut pipe = ControlPipe {
             address: DEFAULT_ADDRESS,
-            speed,
+            link,
             // 실제 크기를 아직 모른다. 8바이트만 요청하면 어떤 장치든 패킷 하나로 답한다.
-            max_packet_size: match speed {
+            max_packet_size: match link.speed {
                 Speed::Low => 8,
                 Speed::Full | Speed::High => 64,
             },
@@ -88,10 +94,15 @@ impl UsbDevice {
             .map_err(|e| Error::Transfer("set configuration", e))?;
 
         Ok(Self {
+            pipe,
             descriptor,
             configuration,
             configuration_len,
         })
+    }
+
+    pub fn is_hub(&self) -> bool {
+        self.interfaces().any(|i| i.is_hub())
     }
 
     pub fn interfaces(&self) -> impl Iterator<Item = Interface> {

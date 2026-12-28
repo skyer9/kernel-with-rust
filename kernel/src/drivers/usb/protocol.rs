@@ -3,9 +3,19 @@
 //! 디스크립터는 장치가 자신을 설명하는 데이터이다. 모두 [길이, 종류, 내용...] 형식이고,
 //! 여러 바이트 값은 리틀 엔디언이다.
 
-const REQUEST_TYPE_DEVICE_TO_HOST: u8 = 0x80;
-const REQUEST_TYPE_HOST_TO_DEVICE: u8 = 0x00;
+use super::Speed;
+use core::time::Duration;
 
+// 요청 종류: 방향(비트 7), 규격(비트 5~6: 표준/클래스), 대상(비트 0~1: 장치/기타=포트)
+const DEVICE_READ: u8 = 0x80;
+const DEVICE_WRITE: u8 = 0x00;
+const HUB_READ: u8 = 0xa0;
+const PORT_READ: u8 = 0xa3;
+const PORT_WRITE: u8 = 0x23;
+
+const REQUEST_GET_STATUS: u8 = 0;
+const REQUEST_CLEAR_FEATURE: u8 = 1;
+const REQUEST_SET_FEATURE: u8 = 3;
 const REQUEST_SET_ADDRESS: u8 = 5;
 const REQUEST_GET_DESCRIPTOR: u8 = 6;
 const REQUEST_SET_CONFIGURATION: u8 = 9;
@@ -13,6 +23,9 @@ const REQUEST_SET_CONFIGURATION: u8 = 9;
 const DESCRIPTOR_DEVICE: u8 = 1;
 const DESCRIPTOR_CONFIGURATION: u8 = 2;
 const DESCRIPTOR_INTERFACE: u8 = 4;
+const DESCRIPTOR_HUB: u8 = 0x29;
+
+const CLASS_HUB: u8 = 0x09;
 
 /// 컨트롤 전송의 첫 단계에서 보내는 8바이트 요청.
 pub struct SetupPacket {
@@ -28,24 +41,46 @@ impl SetupPacket {
     pub const SIZE: usize = 8;
 
     pub fn get_device_descriptor(length: u16) -> Self {
-        Self::get_descriptor(DESCRIPTOR_DEVICE, length)
+        Self::get_descriptor(DEVICE_READ, DESCRIPTOR_DEVICE, length)
     }
 
     pub fn get_configuration_descriptor(length: u16) -> Self {
-        Self::get_descriptor(DESCRIPTOR_CONFIGURATION, length)
+        Self::get_descriptor(DEVICE_READ, DESCRIPTOR_CONFIGURATION, length)
     }
 
     pub fn set_address(address: u8) -> Self {
-        Self::without_data(REQUEST_SET_ADDRESS, u16::from(address))
+        Self::without_data(DEVICE_WRITE, REQUEST_SET_ADDRESS, u16::from(address), 0)
     }
 
     pub fn set_configuration(value: u8) -> Self {
-        Self::without_data(REQUEST_SET_CONFIGURATION, u16::from(value))
+        Self::without_data(DEVICE_WRITE, REQUEST_SET_CONFIGURATION, u16::from(value), 0)
     }
 
-    fn get_descriptor(kind: u8, length: u16) -> Self {
+    pub fn get_hub_descriptor() -> Self {
+        Self::get_descriptor(HUB_READ, DESCRIPTOR_HUB, HubDescriptor::SIZE as u16)
+    }
+
+    pub fn get_port_status(port: u8) -> Self {
         Self {
-            request_type: REQUEST_TYPE_DEVICE_TO_HOST,
+            request_type: PORT_READ,
+            request: REQUEST_GET_STATUS,
+            value: 0,
+            index: u16::from(port),
+            length: PortStatus::SIZE as u16,
+        }
+    }
+
+    pub fn set_port_feature(port: u8, feature: PortFeature) -> Self {
+        Self::without_data(PORT_WRITE, REQUEST_SET_FEATURE, feature as u16, port)
+    }
+
+    pub fn clear_port_feature(port: u8, feature: PortFeature) -> Self {
+        Self::without_data(PORT_WRITE, REQUEST_CLEAR_FEATURE, feature as u16, port)
+    }
+
+    fn get_descriptor(request_type: u8, kind: u8, length: u16) -> Self {
+        Self {
+            request_type,
             request: REQUEST_GET_DESCRIPTOR,
             value: u16::from(kind) << 8, // 하위 바이트는 디스크립터 번호(항상 첫 번째)
             index: 0,
@@ -53,12 +88,12 @@ impl SetupPacket {
         }
     }
 
-    fn without_data(request: u8, value: u16) -> Self {
+    fn without_data(request_type: u8, request: u8, value: u16, index: u8) -> Self {
         Self {
-            request_type: REQUEST_TYPE_HOST_TO_DEVICE,
+            request_type,
             request,
             value,
-            index: 0,
+            index: u16::from(index),
             length: 0,
         }
     }
@@ -134,13 +169,17 @@ pub struct Interface {
 impl Interface {
     const SIZE: usize = 9;
 
+    pub fn is_hub(&self) -> bool {
+        self.class == CLASS_HUB
+    }
+
     pub fn description(&self) -> &'static str {
         match (self.class, self.subclass, self.protocol) {
             (0x03, 0x01, 0x01) => "keyboard",
             (0x03, 0x01, 0x02) => "mouse",
             (0x03, _, _) => "HID",
             (0x08, _, _) => "storage",
-            (0x09, _, _) => "hub",
+            (CLASS_HUB, _, _) => "hub",
             _ => "other",
         }
     }
@@ -182,4 +221,71 @@ impl<'a> Iterator for Descriptors<'a> {
 /// 디스크립터의 종류가 맞고, 표시된 길이가 `min_length` 이상인지 확인한다.
 fn is_descriptor(bytes: &[u8], kind: u8, min_length: usize) -> bool {
     bytes.len() >= 2 && usize::from(bytes[0]) >= min_length && bytes[1] == kind
+}
+
+pub struct HubDescriptor {
+    pub port_count: u8,
+    /// 포트 전원을 켠 뒤 안정될 때까지 걸리는 시간
+    pub power_on_delay: Duration,
+}
+
+impl HubDescriptor {
+    /// 필요한 값이 들어 있는 앞부분. 뒤에는 포트 수에 따라 길이가 달라지는 비트맵이 이어진다.
+    pub const SIZE: usize = 7;
+
+    pub fn parse(bytes: &[u8; Self::SIZE]) -> Option<Self> {
+        is_descriptor(bytes, DESCRIPTOR_HUB, Self::SIZE).then(|| Self {
+            port_count: bytes[2],
+            power_on_delay: Duration::from_millis(u64::from(bytes[5]) * 2), // 2ms 단위
+        })
+    }
+}
+
+/// 허브 포트의 기능. SET_FEATURE로 켜고 CLEAR_FEATURE로 끈다.
+#[derive(Clone, Copy)]
+pub enum PortFeature {
+    Enable = 1,
+    Reset = 4,
+    Power = 8,
+    ConnectionChanged = 16,
+    ResetChanged = 20,
+}
+
+/// 허브 포트의 상태. 하위 16비트는 현재 상태, 상위 16비트는 변화 표시이다.
+#[derive(Clone, Copy)]
+pub struct PortStatus(u32);
+
+impl PortStatus {
+    pub const SIZE: usize = 4;
+
+    pub fn parse(bytes: [u8; Self::SIZE]) -> Self {
+        Self(u32::from_le_bytes(bytes))
+    }
+
+    pub fn connected(self) -> bool {
+        self.has(0)
+    }
+
+    pub fn enabled(self) -> bool {
+        self.has(1)
+    }
+
+    /// 허브가 리셋 신호를 끝냈는지 (변화 표시).
+    pub fn reset_finished(self) -> bool {
+        self.has(20)
+    }
+
+    pub fn speed(self) -> Speed {
+        if self.has(9) {
+            Speed::Low
+        } else if self.has(10) {
+            Speed::High
+        } else {
+            Speed::Full
+        }
+    }
+
+    fn has(self, bit: u32) -> bool {
+        self.0 & (1 << bit) != 0
+    }
 }

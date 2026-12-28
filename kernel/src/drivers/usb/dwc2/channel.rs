@@ -4,11 +4,12 @@
 //! 활성화하면, 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 쓴다(DMA).
 //! 한 번에 전송 하나만 하므로 채널 0만 쓴다.
 
-use super::{Dwc2, REGISTER_TIMEOUT, modify, read, write};
+use super::split::{Phase, Step, next_step};
+use super::{Dwc2, REGISTER_TIMEOUT, interrupts, modify, read, write};
 use crate::arch::{cpu, timer};
 use crate::bsp::memory_map::{USB_BASE, bus_address};
 use crate::drivers::usb::protocol::SetupPacket;
-use crate::drivers::usb::{ControlPipe, Speed, TransferError};
+use crate::drivers::usb::{ControlPipe, Speed, SplitRoute, TransferError};
 use core::cell::UnsafeCell;
 use core::time::Duration;
 
@@ -33,16 +34,14 @@ const HCTSIZ_PACKETS_MASK: u32 = 0x3ff;
 const HCTSIZ_PID_SHIFT: u32 = 29;
 const HCTSIZ_PID_MASK: u32 = 0b11;
 
-const HCINT_COMPLETE: u32 = 1 << 0;
-const HCINT_HALTED: u32 = 1 << 1;
-const HCINT_STALL: u32 = 1 << 3;
-const HCINT_TRANSACTION_ERROR: u32 = 1 << 7;
-const HCINT_DATA_TOGGLE_ERROR: u32 = 1 << 10;
-/// 오류가 아니라 "나중에 다시"를 뜻하거나 정보만 알려 주는 표시: NAK, ACK, NYET
-const HCINT_RETRY: u32 = (1 << 4) | (1 << 5) | (1 << 6);
-const HCINT_ALL: u32 = 0x3fff;
+const HCSPLT_HUB_SHIFT: u32 = 7;
+/// 패킷 전체를 한 번에 맡긴다 (나누어 보내는 것은 등시성 전송에서만 필요하다).
+const HCSPLT_WHOLE_PACKET: u32 = 0b11 << 14;
+const HCSPLT_COMPLETE: u32 = 1 << 16;
+const HCSPLT_ENABLE: u32 = 1 << 31;
 
 // 패킷 종류(PID). 데이터 패킷은 DATA0과 DATA1을 번갈아 써서 중복이나 누락을 알아낸다.
+const PID_DATA0: u32 = 0;
 const PID_DATA1: u32 = 2;
 const PID_SETUP: u32 = 3;
 
@@ -95,6 +94,17 @@ enum Direction {
     Out,
     /// 장치 → 호스트
     In,
+}
+
+/// 채널을 한 번 실행할 때의 설정.
+struct Run {
+    direction: Direction,
+    pid: u32,
+    /// `DMA_BUFFER` 안의 시작 위치
+    offset: usize,
+    size: usize,
+    packets: usize,
+    split: Option<(SplitRoute, Phase)>,
 }
 
 /// 채널이 멈췄을 때의 상태.
@@ -167,7 +177,7 @@ impl Dwc2 {
         &mut self,
         pipe: &ControlPipe,
         direction: Direction,
-        mut pid: u32,
+        pid: u32,
         len: usize,
     ) -> Result<usize, TransferError> {
         let packet_size = usize::from(pipe.max_packet_size);
@@ -177,7 +187,22 @@ impl Dwc2 {
         if packets * packet_size > DMA_BUFFER_SIZE {
             return Err(TransferError::TooLong);
         }
+        match pipe.link.split {
+            None => self.transfer_direct(pipe, direction, pid, len, packets),
+            Some(route) => self.transfer_split(pipe, route, direction, pid, len, packets),
+        }
+    }
 
+    /// 여러 패킷을 하드웨어에 한꺼번에 맡긴다.
+    fn transfer_direct(
+        &mut self,
+        pipe: &ControlPipe,
+        direction: Direction,
+        mut pid: u32,
+        len: usize,
+        packets: usize,
+    ) -> Result<usize, TransferError> {
+        let packet_size = usize::from(pipe.max_packet_size);
         let deadline = timer::uptime() + TRANSFER_TIMEOUT;
         let mut packets_done = 0;
         let mut attempts = 0;
@@ -190,23 +215,34 @@ impl Dwc2 {
                 Direction::In => packets_now * packet_size,
             };
 
-            let halt = self.run_channel(pipe, direction, pid, offset, size, packets_now)?;
-            if halt.has(HCINT_COMPLETE) {
+            let halt = self.run_channel(
+                pipe,
+                &Run {
+                    direction,
+                    pid,
+                    offset,
+                    size,
+                    packets: packets_now,
+                    split: None,
+                },
+            )?;
+            if halt.has(interrupts::COMPLETE) {
                 return Ok(match direction {
                     Direction::Out => len,
                     Direction::In => offset + size.saturating_sub(halt.bytes_left()),
                 });
             }
-            if halt.has(HCINT_STALL) {
+            if halt.has(interrupts::STALL) {
                 return Err(TransferError::Stall);
             }
-            if halt.has(HCINT_TRANSACTION_ERROR | HCINT_DATA_TOGGLE_ERROR) {
+            if halt.has(interrupts::FATAL) {
+                return Err(TransferError::Bus(halt.interrupts));
+            }
+            if halt.has(interrupts::TRANSACTION_ERROR | interrupts::DATA_TOGGLE_ERROR) {
                 attempts += 1;
                 if attempts >= MAX_ATTEMPTS {
                     return Err(TransferError::Bus(halt.interrupts));
                 }
-            } else if halt.interrupts & !HCINT_HALTED & !HCINT_RETRY != 0 {
-                return Err(TransferError::Bus(halt.interrupts));
             }
 
             let progress = packets_now.saturating_sub(halt.packets_left());
@@ -224,40 +260,122 @@ impl Dwc2 {
         }
     }
 
-    /// 채널을 한 번 실행하고 멈출 때까지 기다린다.
-    fn run_channel(
+    /// 고속 허브를 통해 느린 장치와 통신한다. 패킷을 하나씩 처리해야 한다.
+    fn transfer_split(
         &mut self,
         pipe: &ControlPipe,
+        route: SplitRoute,
         direction: Direction,
-        pid: u32,
-        offset: usize,
-        size: usize,
+        mut pid: u32,
+        len: usize,
         packets: usize,
-    ) -> Result<Halt, TransferError> {
+    ) -> Result<usize, TransferError> {
+        let packet_size = usize::from(pipe.max_packet_size);
+        let mut transferred = 0;
+        for index in 0..packets {
+            let offset = index * packet_size;
+            let size = match direction {
+                Direction::Out => packet_size.min(len - offset),
+                Direction::In => packet_size,
+            };
+            let packet = Run {
+                direction,
+                pid,
+                offset,
+                size,
+                packets: 1,
+                split: None,
+            };
+            let count = self.split_packet(pipe, route, packet)?;
+            transferred += count;
+            if count < packet_size {
+                break; // 짧은 패킷은 데이터의 끝을 뜻한다
+            }
+            pid = if pid == PID_DATA1 {
+                PID_DATA0
+            } else {
+                PID_DATA1
+            };
+        }
+        Ok(transferred)
+    }
+
+    /// 패킷 하나를 허브에 맡기고 결과를 받는다. 전송한 바이트 수를 돌려준다.
+    fn split_packet(
+        &mut self,
+        pipe: &ControlPipe,
+        route: SplitRoute,
+        packet: Run,
+    ) -> Result<usize, TransferError> {
+        let deadline = timer::uptime() + TRANSFER_TIMEOUT;
+        let mut attempts = 0;
+        let mut phase = Phase::Start;
+        loop {
+            // 보내는 데이터는 시작 분할에서 이미 허브로 넘어갔다.
+            let size = match (packet.direction, phase) {
+                (Direction::Out, Phase::Complete) => 0,
+                _ => packet.size,
+            };
+            let halt = self.run_channel(
+                pipe,
+                &Run {
+                    size,
+                    split: Some((route, phase)),
+                    ..packet
+                },
+            )?;
+            phase = match next_step(phase, halt.interrupts) {
+                Step::Run(next) => next,
+                Step::RetryAfterError(next) => {
+                    attempts += 1;
+                    if attempts >= MAX_ATTEMPTS {
+                        return Err(TransferError::Bus(halt.interrupts));
+                    }
+                    next
+                }
+                Step::Done => {
+                    return Ok(match packet.direction {
+                        Direction::Out => packet.size,
+                        Direction::In => size.saturating_sub(halt.bytes_left()),
+                    });
+                }
+                Step::Stall => return Err(TransferError::Stall),
+                Step::Fail => return Err(TransferError::Bus(halt.interrupts)),
+            };
+            if timer::uptime() >= deadline {
+                return Err(TransferError::Timeout);
+            }
+        }
+    }
+
+    /// 채널을 한 번 실행하고 멈출 때까지 기다린다.
+    fn run_channel(&mut self, pipe: &ControlPipe, run: &Run) -> Result<Halt, TransferError> {
         write(HCINTMSK, 0);
-        write(HCINT, HCINT_ALL); // 1을 쓰면 지워진다
-        write(HCSPLT, 0);
+        write(HCINT, interrupts::ALL); // 1을 쓰면 지워진다
+        write(HCSPLT, split_register(run.split));
         write(
             HCTSIZ,
-            (pid << HCTSIZ_PID_SHIFT) | ((packets as u32) << HCTSIZ_PACKETS_SHIFT) | size as u32,
+            (run.pid << HCTSIZ_PID_SHIFT)
+                | ((run.packets as u32) << HCTSIZ_PACKETS_SHIFT)
+                | run.size as u32,
         );
-        write(HCDMA, DMA_BUFFER.bus_address() + offset as u32);
+        write(HCDMA, DMA_BUFFER.bus_address() + run.offset as u32);
 
         // 엔드포인트 번호와 종류(컨트롤)는 모두 0이라 따로 적지 않는다.
         let mut character = u32::from(pipe.max_packet_size)
             | HCCHAR_ONE_PACKET_PER_FRAME
             | (u32::from(pipe.address) << HCCHAR_ADDRESS_SHIFT);
-        if direction == Direction::In {
+        if run.direction == Direction::In {
             character |= HCCHAR_DIRECTION_IN;
         }
-        if matches!(pipe.speed, Speed::Low) {
+        if pipe.link.speed == Speed::Low {
             character |= HCCHAR_LOW_SPEED;
         }
         // 버퍼 내용이 메모리에 모두 쓰인 뒤에 시작해야 한다.
         cpu::data_sync_barrier();
         write(HCCHAR, character | HCCHAR_ENABLE);
 
-        let halted = || read(HCINT) & HCINT_HALTED != 0;
+        let halted = || read(HCINT) & interrupts::HALTED != 0;
         if !timer::wait_until(TRANSFER_TIMEOUT, halted) {
             // 장치가 계속 기다리라고 하면(NAK) 하드웨어가 끝없이 재시도한다. 강제로 멈춘다.
             modify(HCCHAR, 0, HCCHAR_ENABLE | HCCHAR_DISABLE);
@@ -269,5 +387,19 @@ impl Dwc2 {
             interrupts: read(HCINT),
             transfer_size: read(HCTSIZ),
         })
+    }
+}
+
+fn split_register(split: Option<(SplitRoute, Phase)>) -> u32 {
+    let Some((route, phase)) = split else {
+        return 0;
+    };
+    let value = HCSPLT_ENABLE
+        | HCSPLT_WHOLE_PACKET
+        | (u32::from(route.hub_address) << HCSPLT_HUB_SHIFT)
+        | u32::from(route.port);
+    match phase {
+        Phase::Start => value,
+        Phase::Complete => value | HCSPLT_COMPLETE,
     }
 }

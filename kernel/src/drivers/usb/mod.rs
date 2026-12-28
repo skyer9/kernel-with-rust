@@ -2,16 +2,20 @@
 //!
 //! - `dwc2`: 호스트 컨트롤러. 포트를 관리하고 전송을 실행한다.
 //! - `protocol`: USB 규격의 요청과 디스크립터 형식.
-//! - `device`: 연결된 장치의 열거.
+//! - `device`: 장치 하나의 열거.
+//! - `hub`: 허브의 포트 제어.
+//! - `bus`: 허브를 따라가며 모든 장치 찾기.
 
-pub mod device;
+pub mod bus;
+mod device;
 pub mod dwc2;
+mod hub;
 mod protocol;
 
 use core::fmt;
 
 /// 장치의 통신 속도.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Speed {
     /// 1.5 Mbit/s
     Low,
@@ -31,10 +35,26 @@ impl fmt::Display for Speed {
     }
 }
 
+/// 장치까지의 연결 방식.
+#[derive(Clone, Copy)]
+pub struct Link {
+    pub speed: Speed,
+    /// 고속 허브 뒤의 느린 장치이면, 분할 전송을 맡길 허브
+    pub split: Option<SplitRoute>,
+}
+
+/// 분할 전송을 맡길 고속 허브와, 느린 장치 쪽으로 이어지는 그 허브의 포트.
+#[derive(Clone, Copy)]
+pub struct SplitRoute {
+    pub hub_address: u8,
+    pub port: u8,
+}
+
 /// 장치의 엔드포인트 0으로 가는 통로. 모든 장치가 가지고 있으며 제어 요청에 쓴다.
+#[derive(Clone, Copy)]
 pub struct ControlPipe {
     pub address: u8,
-    pub speed: Speed,
+    pub link: Link,
     pub max_packet_size: u16,
 }
 
