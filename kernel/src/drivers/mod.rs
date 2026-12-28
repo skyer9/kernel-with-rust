@@ -5,3 +5,4 @@ pub mod gpio;
 pub mod mailbox;
 pub mod mmio;
 pub mod uart_pl011;
+pub mod usb;

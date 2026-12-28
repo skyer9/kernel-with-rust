@@ -34,12 +34,18 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 
 const TAG_BOARD_REVISION: u32 = 0x0001_0002;
 const TAG_ARM_MEMORY: u32 = 0x0001_0005;
+const TAG_SET_POWER_STATE: u32 = 0x0002_8001;
 const TAG_ALLOCATE_BUFFER: u32 = 0x0004_0001;
 const TAG_GET_PITCH: u32 = 0x0004_0008;
 const TAG_SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
 const TAG_SET_VIRTUAL_SIZE: u32 = 0x0004_8004;
 const TAG_SET_DEPTH: u32 = 0x0004_8005;
 const TAG_SET_PIXEL_ORDER: u32 = 0x0004_8006;
+
+const POWER_DEVICE_USB: u32 = 3;
+const POWER_ON: u32 = 1 << 0;
+const POWER_WAIT: u32 = 1 << 1; // 요청: 전원이 안정될 때까지 기다린다
+const POWER_NO_DEVICE: u32 = 1 << 1; // 응답: 그런 장치가 없다
 
 const BITS_PER_PIXEL: u32 = 32;
 /// 픽셀 값이 0x00RRGGBB가 되는 순서 (메모리에는 B, G, R 순으로 놓인다).
@@ -65,6 +71,8 @@ pub enum Error {
     UnsupportedTag(u32),
     /// 펌웨어가 쓸 수 있는 프레임버퍼를 주지 않았다.
     NoFramebuffer,
+    /// 펌웨어가 장치의 전원을 켜지 못했다 (응답 상태).
+    PowerFailed(u32),
 }
 
 impl fmt::Display for Error {
@@ -74,6 +82,7 @@ impl fmt::Display for Error {
             Self::Rejected(code) => write!(f, "mailbox request rejected ({code:#x})"),
             Self::UnsupportedTag(tag) => write!(f, "unsupported mailbox tag {tag:#x}"),
             Self::NoFramebuffer => write!(f, "firmware returned no usable framebuffer"),
+            Self::PowerFailed(state) => write!(f, "power state is {state:#x}"),
         }
     }
 }
@@ -102,6 +111,19 @@ pub fn board_revision() -> Result<u32, Error> {
 pub fn arm_memory() -> Result<MemoryRegion, Error> {
     let [base, size] = property(TAG_ARM_MEMORY, [0, 0])?;
     Ok(MemoryRegion { base, size })
+}
+
+/// USB 컨트롤러의 전원을 켠다.
+pub fn power_on_usb() -> Result<(), Error> {
+    let [_, state] = property(
+        TAG_SET_POWER_STATE,
+        [POWER_DEVICE_USB, POWER_ON | POWER_WAIT],
+    )?;
+    if state & POWER_ON != 0 && state & POWER_NO_DEVICE == 0 {
+        Ok(())
+    } else {
+        Err(Error::PowerFailed(state))
+    }
 }
 
 /// 32비트 색상의 프레임버퍼를 할당받는다.
@@ -237,13 +259,11 @@ fn exchange(buffer_address: u32) -> Result<(), Error> {
 
 /// `register`의 `flag` 비트가 꺼질 때까지 기다린다.
 fn wait_while_set(register: usize, flag: u32) -> Result<(), Error> {
-    let deadline = timer::uptime() + TIMEOUT;
     // SAFETY: 이 파일의 상수만 넘기며, 모두 유효한 MMIO 주소이다.
-    while unsafe { mmio::read(register) } & flag != 0 {
-        if timer::uptime() >= deadline {
-            return Err(Error::Timeout);
-        }
-        core::hint::spin_loop();
+    let cleared = || unsafe { mmio::read(register) } & flag == 0;
+    if timer::wait_until(TIMEOUT, cleared) {
+        Ok(())
+    } else {
+        Err(Error::Timeout)
     }
-    Ok(())
 }

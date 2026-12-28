@@ -8,7 +8,7 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.3 셸까지 완료 (QEMU 검증) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.4 USB 컨트롤러 초기화까지 완료 (QEMU 검증) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
 현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
@@ -18,6 +18,8 @@ kernel-with-rust v0.2.0-dev
   timer frequency : 62500000 Hz
   board revision  : 0xa02082
   ARM memory      : 960 MiB at 0x0
+  USB controller  : DWC2 2.94a
+  USB root port   : full-speed device
 
 type `help` for a list of commands
 > help
@@ -29,7 +31,7 @@ type `help` for a list of commands
 bye!
 ```
 
-입력은 아직 시리얼로만 받습니다. USB 키보드는 2.4~2.8단계에서 추가합니다.
+입력은 아직 시리얼로만 받습니다. USB는 컨트롤러를 켜고 장치가 연결됐는지 감지하는 데까지 되어 있고, 키보드 입력은 2.5~2.8단계에서 추가합니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
 - **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
@@ -60,6 +62,7 @@ winget install SoftwareFreedomConservancy.QEMU
 ```powershell
 cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 현재 터미널로 입출력
 cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (입력은 터미널에)
+cargo xtask qemu -device usb-kbd   # USB 키보드를 연결한 상태로 실행 (지금은 감지만 함)
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -127,7 +130,18 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 - **줄 입력** ([line_editor.rs](kernel/src/shell/line_editor.rs)): UART에서 한 바이트씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
 - **명령 실행** ([mod.rs](kernel/src/shell/mod.rs)): 명령 표에서 이름이 같은 항목을 찾아 함수를 호출합니다. 표에 항목을 추가하면 새 명령이 생기고 `help`에도 자동으로 나옵니다.
 
-### 8. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
+### 8. USB 컨트롤러 ([kernel/src/drivers/usb/dwc2.rs](kernel/src/drivers/usb/dwc2.rs))
+
+Pi 3의 USB는 DWC2라는 컨트롤러가 담당합니다. 부팅할 때 다음 순서로 준비합니다.
+
+1. 메일박스로 USB 전원을 켜고, 버전 레지스터를 읽어 DWC2가 맞는지 확인합니다.
+2. 코어를 리셋하고 **호스트 모드**로 바꿉니다. DWC2는 USB 장치 역할도 할 수 있는 컨트롤러이기 때문입니다.
+3. 컨트롤러 내부의 FIFO 메모리를 수신용과 송신용으로 나눕니다.
+4. 루트 포트에 전원을 넣고, 장치가 있으면 리셋 신호를 보낸 뒤 통신 속도를 읽습니다.
+
+USB 초기화에 실패해도 오류만 출력하고 셸은 계속 실행됩니다.
+
+### 9. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
 
 1. `cargo build --target aarch64-unknown-none-softfloat`로 ELF 파일을 만듭니다.
    - `softfloat` 타깃은 부동소수점/SIMD 명령을 만들지 않습니다. 그래서 FPU를 따로 켜지 않아도 안전합니다.
@@ -151,7 +165,7 @@ kernel-with-rust/
 │     ├─ console/          print!/println!, 화면 콘솔, 폰트
 │     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
 │     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
-│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011
+│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011, usb
 ├─ xtask/                  빌드/실행/배포 도우미
 └─ docs/ROADMAP.md         v0.2 이후 계획
 ```

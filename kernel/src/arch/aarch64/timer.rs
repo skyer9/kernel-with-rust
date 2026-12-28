@@ -31,7 +31,6 @@ pub fn uptime() -> Duration {
 }
 
 /// `d` 동안 바쁜 대기.
-#[expect(dead_code, reason = "v0.2 USB 초기화(2.4단계)에서 다시 쓴다")]
 pub fn spin_for(d: Duration) {
     let f = frequency();
     let ticks = d.as_secs() * f + u64::from(d.subsec_nanos()) * f / NANOS_PER_SEC;
@@ -39,4 +38,16 @@ pub fn spin_for(d: Duration) {
     while counter().wrapping_sub(start) < ticks {
         core::hint::spin_loop();
     }
+}
+
+/// `condition`이 참이 될 때까지 최대 `timeout` 동안 기다린다. 시간이 다 되면 `false`.
+pub fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = uptime() + timeout;
+    while !condition() {
+        if uptime() >= deadline {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
 }

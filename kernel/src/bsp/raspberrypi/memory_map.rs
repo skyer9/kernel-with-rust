@@ -7,3 +7,4 @@ pub const PM_BASE: usize = PERIPHERAL_BASE + 0x0010_0000; // 전원 관리 / 워
 pub const MAILBOX_BASE: usize = PERIPHERAL_BASE + 0x0000_B880; // VideoCore 메일박스
 pub const GPIO_BASE: usize = PERIPHERAL_BASE + 0x0020_0000;
 pub const UART0_BASE: usize = PERIPHERAL_BASE + 0x0020_1000; // PL011
+pub const USB_BASE: usize = PERIPHERAL_BASE + 0x0098_0000; // DWC2

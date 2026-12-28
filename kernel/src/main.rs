@@ -16,7 +16,7 @@ mod panic;
 mod shell;
 
 use arch::{cpu, timer};
-use drivers::{mailbox, uart_pl011::Pl011};
+use drivers::{mailbox, uart_pl011::Pl011, usb::dwc2::Dwc2};
 
 fn kernel_main() -> ! {
     Pl011::init();
@@ -30,6 +30,7 @@ fn kernel_main() -> ! {
     println!("  exception level : EL{}", cpu::current_el());
     println!("  timer frequency : {} Hz", timer::frequency());
     print_board_info();
+    init_usb();
     println!();
 
     shell::run()
@@ -48,5 +49,24 @@ fn print_board_info() {
             memory.base
         ),
         Err(e) => println!("  ARM memory      : error: {e}"),
+    }
+}
+
+/// USB 컨트롤러를 켜고 루트 포트에 연결된 장치를 확인한다.
+/// 실패해도 UART 셸은 쓸 수 있으므로 계속 진행한다.
+fn init_usb() {
+    let mut usb = match Dwc2::new() {
+        Ok(usb) => usb,
+        Err(e) => {
+            println!("  USB controller  : error: {e}");
+            return;
+        }
+    };
+    let (major, minor, revision) = usb.version();
+    println!("  USB controller  : DWC2 {major:x}.{minor:02x}{revision:x}");
+    match usb.connect_root_port() {
+        Ok(Some(speed)) => println!("  USB root port   : {speed} device"),
+        Ok(None) => println!("  USB root port   : no device"),
+        Err(e) => println!("  USB root port   : error: {e}"),
     }
 }
