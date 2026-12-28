@@ -292,6 +292,8 @@ fn is_descriptor(bytes: &[u8], kind: u8, min_length: usize) -> bool {
 
 pub struct HubDescriptor {
     pub port_count: u8,
+    /// 분할 전송 사이에 허브가 필요로 하는 시간 (0~3)
+    pub think_time: u8,
     /// 포트 전원을 켠 뒤 안정될 때까지 걸리는 시간
     pub power_on_delay: Duration,
 }
@@ -303,6 +305,7 @@ impl HubDescriptor {
     pub fn parse(bytes: &[u8; Self::SIZE]) -> Option<Self> {
         is_descriptor(bytes, DESCRIPTOR_HUB, Self::SIZE).then(|| Self {
             port_count: bytes[2],
+            think_time: (bytes[3] >> 5) & 0b11,
             power_on_delay: Duration::from_millis(u64::from(bytes[5]) * 2), // 2ms 단위
         })
     }

@@ -1,29 +1,27 @@
 //! 장치 열거(enumeration): 새로 연결된 장치에 주소를 주고, 무엇인지 알아내고, 사용할 수 있게 한다.
 
-use super::dwc2::Dwc2;
+use super::host::Host;
 use super::protocol::{
     self, ConfigurationHeader, DeviceDescriptor, Interface, KeyboardInterface, SetupPacket,
 };
-use super::{ControlPipe, Link, Speed, TransferError};
-use crate::arch::timer;
+use super::{ControlPipe, Link, TransferError};
 use core::fmt;
-use core::time::Duration;
 
-/// 리셋 직후의 장치는 이 주소로 응답한다. 그래서 장치는 한 번에 하나씩만 열거해야 한다.
-const DEFAULT_ADDRESS: u8 = 0;
 /// 이보다 긴 구성 디스크립터는 앞부분만 읽는다.
 const MAX_CONFIGURATION: usize = 256;
-/// 장치가 새 주소를 적용할 시간 (USB 2.0 규격: 2ms 이상).
-const SET_ADDRESS_RECOVERY: Duration = Duration::from_millis(10);
 
 pub enum Error {
     /// 열거 중 이 단계의 전송이 실패했다.
     Transfer(&'static str, TransferError),
     /// 장치가 잘못된 디스크립터를 보냈다.
     InvalidDescriptor(&'static str),
-    /// 허브의 포트가 리셋 뒤에 활성화되지 않았다.
+    /// 포트가 리셋 뒤에 활성화되지 않았다.
     PortReset,
+    /// USB 3 장치가 연결되었다.
+    SuperSpeed,
     TooManyDevices,
+    /// 허브를 너무 여러 단으로 연결했다.
+    TooManyHubs,
 }
 
 impl fmt::Display for Error {
@@ -32,7 +30,9 @@ impl fmt::Display for Error {
             Self::Transfer(step, e) => write!(f, "{step}: {e}"),
             Self::InvalidDescriptor(name) => write!(f, "invalid {name} descriptor"),
             Self::PortReset => write!(f, "port reset failed"),
+            Self::SuperSpeed => write!(f, "SuperSpeed device not supported"),
             Self::TooManyDevices => write!(f, "too many devices"),
+            Self::TooManyHubs => write!(f, "too many hubs in a row"),
         }
     }
 }
@@ -45,28 +45,27 @@ pub struct UsbDevice {
 }
 
 impl UsbDevice {
-    /// 방금 리셋된 장치에 `address`를 배정하고 설정까지 마친다.
-    pub fn enumerate(usb: &mut Dwc2, link: Link, address: u8) -> Result<Self, Error> {
-        let mut pipe = ControlPipe {
-            address: DEFAULT_ADDRESS,
-            link,
-            // 실제 크기를 아직 모른다. 8바이트만 요청하면 어떤 장치든 패킷 하나로 답한다.
-            max_packet_size: match link.speed {
-                Speed::Low => 8,
-                Speed::Full | Speed::High => 64,
-            },
-        };
+    /// 방금 리셋된 장치에 주소를 배정하고 설정까지 마친다.
+    /// `address`는 컨트롤러가 주소를 스스로 정하지 않을 때 쓸 값이다.
+    pub fn enumerate(usb: &mut Host, link: Link, address: u8) -> Result<Self, Error> {
+        let pipe = usb
+            .open_device(link)
+            .map_err(|e| Error::Transfer("open device", e))?;
+        let result = Self::configure(usb, pipe, address);
+        if result.is_err() {
+            usb.close_device(&pipe);
+        }
+        result
+    }
 
+    fn configure(usb: &mut Host, mut pipe: ControlPipe, address: u8) -> Result<Self, Error> {
         let mut prefix = [0; DeviceDescriptor::PREFIX_SIZE];
         let request = SetupPacket::get_device_descriptor(prefix.len() as u16);
         read_exact(usb, &pipe, &request, &mut prefix, "device")?;
-        pipe.max_packet_size =
+        let max_packet_size =
             DeviceDescriptor::max_packet_size(&prefix).ok_or(Error::InvalidDescriptor("device"))?;
-
-        usb.control_no_data(&pipe, &SetupPacket::set_address(address))
+        usb.assign_address(&mut pipe, max_packet_size, address)
             .map_err(|e| Error::Transfer("set address", e))?;
-        timer::spin_for(SET_ADDRESS_RECOVERY);
-        pipe.address = address;
 
         let mut bytes = [0; DeviceDescriptor::SIZE];
         let request = SetupPacket::get_device_descriptor(bytes.len() as u16);
@@ -122,7 +121,7 @@ impl UsbDevice {
 
 /// 디스크립터를 읽어 `buffer`를 가득 채운다. 장치가 덜 보내면 오류이다.
 fn read_exact(
-    usb: &mut Dwc2,
+    usb: &mut Host,
     pipe: &ControlPipe,
     request: &SetupPacket,
     buffer: &mut [u8],

@@ -4,30 +4,40 @@
 
 use super::Link;
 use super::device::{Error, UsbDevice};
-use super::dwc2::Dwc2;
+use super::host::Host;
 use super::hub::Hub;
 use super::keyboard::Keyboard;
+use core::fmt;
 
 const MAX_DEVICES: usize = 16;
 /// 리셋부터 열거까지 시도하는 횟수. 첫 리셋 뒤에 응답하지 않는 장치가 있다.
 const MAX_ATTEMPTS: u32 = 2;
 
-/// 허브의 어느 포트에 연결되어 있는지.
+/// 장치를 찾아볼 포트.
 #[derive(Clone, Copy)]
-struct Location {
-    hub_address: u8,
-    port: u8,
+enum Port<'a> {
+    Root(u8),
+    Hub(&'a Hub, u8),
+}
+
+impl fmt::Display for Port<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Root(port) => write!(f, "root port {port}"),
+            Self::Hub(hub, port) => write!(f, "hub {} port {port}", hub.address()),
+        }
+    }
 }
 
 pub struct Bus {
-    usb: Dwc2,
-    /// 찾은 순서대로 들어 있다. 주소는 `순번 + 1`이다.
+    usb: Host,
+    /// 찾은 순서대로 들어 있다.
     devices: [Option<UsbDevice>; MAX_DEVICES],
     count: usize,
 }
 
 impl Bus {
-    pub fn new(usb: Dwc2) -> Self {
+    pub fn new(usb: Host) -> Self {
         Self {
             usb,
             devices: [const { None }; MAX_DEVICES],
@@ -37,19 +47,13 @@ impl Bus {
 
     /// 연결된 모든 장치를 열거하고, 찾는 대로 출력한다.
     pub fn scan(&mut self) {
-        let link = match self.usb.connect_root_port() {
-            Ok(Some(speed)) => Link { speed, split: None },
-            Ok(None) => {
-                println!("  USB devices     : none");
-                return;
+        for port in self.usb.power_root_ports() {
+            if let Err(e) = self.scan_port(Port::Root(port)) {
+                println!("  USB root port {port} : error: {e}");
             }
-            Err(e) => {
-                println!("  USB root port   : error: {e}");
-                return;
-            }
-        };
-        if let Err(e) = self.add_device(link, None) {
-            println!("  USB root port   : error: {e}");
+        }
+        if self.count == 0 {
+            println!("  USB devices     : none");
             return;
         }
 
@@ -96,8 +100,7 @@ impl Bus {
             }
         };
         for port in hub.ports() {
-            let location = Location { hub_address, port };
-            if let Err(e) = self.scan_port(&hub, location) {
+            if let Err(e) = self.scan_port(Port::Hub(&hub, port)) {
                 println!("  USB hub {hub_address} port {port} : error: {e}");
                 // 이 포트만 포기하고 나머지 포트는 계속 찾는다.
                 let _ = hub.disable_port(&mut self.usb, port);
@@ -105,29 +108,48 @@ impl Bus {
         }
     }
 
-    fn scan_port(&mut self, hub: &Hub, location: Location) -> Result<(), Error> {
+    /// 포트에 장치가 있으면 리셋하고 열거한다.
+    fn scan_port(&mut self, port: Port) -> Result<(), Error> {
         let mut attempt = 1;
         loop {
-            let result = match hub.connect_port(&mut self.usb, location.port) {
-                Ok(Some(link)) => self.add_device(link, Some(location)),
+            let result = match self.connect_port(port) {
+                Ok(Some(link)) => self.add_device(link, port),
                 Ok(None) => Ok(()),
                 Err(e) => Err(e),
             };
-            if result.is_ok() || attempt >= MAX_ATTEMPTS {
-                return result;
+            match result {
+                Err(Error::SuperSpeed | Error::TooManyDevices) => return result,
+                Err(_) if attempt < MAX_ATTEMPTS => attempt += 1,
+                _ => return result,
             }
-            attempt += 1;
+        }
+    }
+
+    fn connect_port(&mut self, port: Port) -> Result<Option<Link>, Error> {
+        match port {
+            Port::Root(number) => {
+                let speed = self.usb.connect_root_port(number)?;
+                Ok(speed.map(|speed| Link {
+                    speed,
+                    root_port: number,
+                    route: 0,
+                    depth: 0,
+                    split: None,
+                }))
+            }
+            Port::Hub(hub, number) => hub.connect_port(&mut self.usb, number),
         }
     }
 
     /// 방금 리셋된 장치를 열거해 목록에 넣는다.
-    fn add_device(&mut self, link: Link, location: Option<Location>) -> Result<(), Error> {
+    fn add_device(&mut self, link: Link, port: Port) -> Result<(), Error> {
         let slot = self
             .devices
             .get_mut(self.count)
             .ok_or(Error::TooManyDevices)?;
         let address = self.count as u8 + 1; // 0은 새 장치용으로 비워 둔다
         let device = UsbDevice::enumerate(&mut self.usb, link, address)?;
+        let address = device.pipe.address;
 
         let id = &device.descriptor;
         print!(
@@ -137,11 +159,7 @@ impl Bus {
         for interface in device.interfaces() {
             print!(" [{}]", interface.description());
         }
-        print!(", {}", link.speed);
-        if let Some(Location { hub_address, port }) = location {
-            print!(", hub {hub_address} port {port}");
-        }
-        println!();
+        println!(", {}, {port}", link.speed);
 
         *slot = Some(device);
         self.count += 1;

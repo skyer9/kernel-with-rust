@@ -8,7 +8,7 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (Pi 3용, QEMU 검증) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | QEMU 검증 완료. **실기기의 USB-A 포트는 아직 지원하지 않음** ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 구현 완료 (QEMU 검증), 실기기 확인 전 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
 현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
@@ -18,11 +18,10 @@ kernel-with-rust v0.2.0-dev
   timer frequency : 62500000 Hz
   board revision  : 0xb03115
   ARM memory      : 960 MiB at 0x0
-  PCIe device     : none
-  USB controller  : DWC2 2.94a
-  USB device 1    : 0409:55aa [hub], full-speed
-  USB device 2    : 0627:0001 [keyboard], full-speed, hub 1 port 1
-  USB keyboard    : ready (device 2)
+  PCIe device     : 1b36:000d, class 0c0330
+  USB controller  : xHCI 1.00, 8 ports
+  USB device 1    : 0627:0001 [keyboard], high-speed, root port 5
+  USB keyboard    : ready (device 1)
 
 type `help` for a list of commands
 > help
@@ -35,7 +34,7 @@ type `help` for a list of commands
 bye!
 ```
 
-명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 단, 키보드는 지금은 QEMU에서만 됩니다. Pi 4의 USB-A 포트에는 아직 없는 드라이버(xHCI)가 필요해서, 실기기에서는 시리얼로 입력해야 합니다.
+명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 실기기에서는 키보드를 USB-A 단자에 꽂습니다 (실제 보드에서는 아직 확인하지 않았습니다).
 키보드는 부팅할 때 꽂혀 있어야 합니다. 실행 중에 꽂은 키보드는 인식하지 않습니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
@@ -68,7 +67,8 @@ winget install SoftwareFreedomConservancy.QEMU
 ```powershell
 cargo xtask qemu        # QEMU(raspi4b)에서 빌드하고 실행. 현재 터미널로 입출력
 cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (키보드가 없으므로 입력은 터미널에)
-cargo xtask qemu -device usb-kbd -display gtk   # USB 키보드와 화면 연결. QEMU 창에서 바로 타이핑
+# USB 키보드와 화면 연결. QEMU 창에서 바로 타이핑
+cargo xtask qemu -device qemu-xhci,id=x,bus=pcie.1 -device usb-kbd,bus=x.0 -display gtk
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -141,29 +141,31 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 
 Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 
-| 컨트롤러 | 연결된 단자 | 지원 |
+| 컨트롤러 | 연결된 단자 | 상태 |
 |---|---|---|
-| **DWC2** (칩 내장) | USB-C (전원 단자) | 구현됨. QEMU의 `-device usb-kbd`는 여기에 연결됨 |
-| **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | PCIe 연결과 컨트롤러 인식까지. 키보드는 아직 ([로드맵](docs/ROADMAP.md) 2.10) |
+| **DWC2** (칩 내장) | USB-C (전원 단자) | 지원 |
+| **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | 지원 (USB 2 장치만) |
 
 **PCIe** ([pcie.rs](kernel/src/drivers/pcie.rs)): 부팅할 때 PCIe 컨트롤러를 리셋하고, ARM과 장치가 서로의 메모리를 볼 수 있는 주소 창을 연 뒤, 연결된 장치의 레지스터를 `0x6_0000_0000`에 배치합니다. 그러면 xHCI의 레지스터도 다른 주변장치처럼 읽고 쓸 수 있습니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
 
-아래는 DWC2에 대한 설명입니다. 장치 열거, 허브, 키보드의 개념은 xHCI에서도 같습니다.
+xHCI에서 먼저 키보드를 찾고, 없으면 DWC2에서 찾습니다. 장치 열거, 허브, 키보드 코드는 [host.rs](kernel/src/drivers/usb/host.rs)를 통해 두 컨트롤러에서 함께 씁니다.
 
-**컨트롤러 준비** ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs)): 부팅할 때 다음 순서로 준비합니다.
+**xHCI** ([xhci/](kernel/src/drivers/usb/xhci/mod.rs)): 커널이 할 일을 메모리의 순환 목록(링)에 적고 알리면, 컨트롤러가 읽어서 처리한 뒤 결과를 이벤트 링에 적습니다. 장치의 주소 배정, 재시도, 분할 전송, 전송 시점은 컨트롤러가 맡습니다. SuperSpeed(USB 3) 장치는 지원하지 않고 알림만 출력합니다.
+
+**DWC2 준비** ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs)): 부팅할 때 다음 순서로 준비합니다.
 
 1. 메일박스로 USB 전원을 켜고, 버전 레지스터를 읽어 DWC2가 맞는지 확인합니다.
 2. 코어를 리셋하고 **호스트 모드**로 바꿉니다. DWC2는 USB 장치 역할도 할 수 있는 컨트롤러이기 때문입니다.
 3. 컨트롤러 내부의 FIFO 메모리를 수신용과 송신용으로 나눕니다.
 4. 루트 포트에 전원을 넣고, 장치가 있으면 리셋 신호를 보낸 뒤 통신 속도를 읽습니다.
 
-**전송** ([dwc2/channel.rs](kernel/src/drivers/usb/dwc2/channel.rs)): 상대 장치의 주소, 크기, 메모리 주소를 레지스터에 적으면 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 씁니다(DMA). 장치를 제어하는 컨트롤 전송은 요청(SETUP) → 데이터 → 상태 확인의 세 단계입니다.
+**DWC2 전송** ([dwc2/channel.rs](kernel/src/drivers/usb/dwc2/channel.rs)): 상대 장치의 주소, 크기, 메모리 주소를 레지스터에 적으면 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 씁니다(DMA). 장치를 제어하는 컨트롤 전송은 요청(SETUP) → 데이터 → 상태 확인의 세 단계입니다.
 
 **장치 열거** ([device.rs](kernel/src/drivers/usb/device.rs)): 새 장치는 모두 주소 0으로 응답합니다. 그래서 하나씩 고유한 주소를 주고, 장치가 자신을 설명하는 데이터(디스크립터)를 읽어 제조사/제품 번호와 기능을 알아낸 뒤, 설정을 선택해 사용할 수 있게 합니다.
 
 **허브** ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs)): 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
 
-**분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 고속(480 Mbit/s) 허브에 연결된 느린(1.5 또는 12 Mbit/s) 장치와는 직접 통신할 수 없습니다. 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
+**DWC2 분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 고속(480 Mbit/s) 허브에 연결된 느린(1.5 또는 12 Mbit/s) 장치와는 직접 통신할 수 없습니다. 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
 
 **키보드** ([keyboard/](kernel/src/drivers/usb/keyboard/), [dwc2/poll.rs](kernel/src/drivers/usb/dwc2/poll.rs)): 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾸고, 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 키보드는 "지금 눌려 있는 키 목록"을 보내므로, 직전 목록과 비교해 새로 눌린 키만 문자로 바꿉니다. 누르고 있을 때의 반복 입력도 커널이 만듭니다. US 자판만 지원하고, Caps Lock은 동작하지만 표시등은 켜지지 않습니다.
 
@@ -202,7 +204,7 @@ kernel-with-rust/
 
 ## 다음 단계
 
-Pi 4의 USB-A 포트에서 키보드를 쓰려면 xHCI 드라이버가 필요합니다. 그다음 실제 보드에서 확인하면 v0.2가 완성됩니다.
+v0.2의 기능은 모두 구현했고, 실제 Pi 4에서 확인하는 일이 남았습니다. PCIe 연결과 VL805의 펌웨어 로드는 QEMU가 흉내 내지 않으므로 실기기 확인이 꼭 필요합니다.
 v0.2의 단계별 내용과 이후 후보(인터럽트, MMU, 멀티코어)는 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
 
 ## 참고 자료

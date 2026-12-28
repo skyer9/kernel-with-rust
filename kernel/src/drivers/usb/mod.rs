@@ -1,6 +1,7 @@
 //! USB 호스트.
 //!
-//! - `dwc2`: 호스트 컨트롤러. 포트를 관리하고 전송을 실행한다.
+//! - `dwc2`, `xhci`: 호스트 컨트롤러. 포트를 관리하고 전송을 실행한다.
+//! - `host`: 두 컨트롤러의 공통 인터페이스.
 //! - `protocol`: USB 규격의 요청과 디스크립터 형식.
 //! - `device`: 장치 하나의 열거.
 //! - `hub`: 허브의 포트 제어.
@@ -10,6 +11,7 @@
 pub mod bus;
 mod device;
 pub mod dwc2;
+pub mod host;
 mod hub;
 pub mod keyboard;
 mod protocol;
@@ -28,6 +30,17 @@ pub enum Speed {
     High,
 }
 
+impl Speed {
+    /// 엔드포인트 0의 실제 패킷 크기를 알기 전에 쓸 값.
+    /// 8바이트만 요청하면 어떤 장치든 패킷 하나로 답하므로, 실제와 달라도 된다.
+    fn initial_packet_size(self) -> u16 {
+        match self {
+            Self::Low => 8,
+            Self::Full | Self::High => 64,
+        }
+    }
+}
+
 impl fmt::Display for Speed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -42,6 +55,12 @@ impl fmt::Display for Speed {
 #[derive(Clone, Copy)]
 pub struct Link {
     pub speed: Speed,
+    /// 어느 루트 포트에 연결되어 있는지
+    pub root_port: u8,
+    /// 루트 포트부터 거쳐 온 허브의 포트 번호. 허브마다 4비트이고, 가장 위쪽 허브가 하위 비트이다.
+    pub route: u32,
+    /// 거쳐 온 허브의 수
+    pub depth: u32,
     /// 고속 허브 뒤의 느린 장치이면, 분할 전송을 맡길 허브
     pub split: Option<SplitRoute>,
 }
@@ -88,6 +107,8 @@ pub enum TransferError {
     Stall,
     /// 통신 오류 (컨트롤러의 상태 비트).
     Bus(u32),
+    /// xHCI가 명령이나 전송에 실패했다 (완료 코드. 0이면 슬롯이 없음).
+    Controller(u32),
     /// 장치가 제한 시간 안에 응답하지 않았다.
     Timeout,
     /// 한 번에 전송할 수 있는 크기를 넘었다.
@@ -99,6 +120,7 @@ impl fmt::Display for TransferError {
         match self {
             Self::Stall => write!(f, "stall"),
             Self::Bus(status) => write!(f, "bus error ({status:#x})"),
+            Self::Controller(code) => write!(f, "controller error (code {code})"),
             Self::Timeout => write!(f, "timeout"),
             Self::TooLong => write!(f, "transfer too long"),
         }

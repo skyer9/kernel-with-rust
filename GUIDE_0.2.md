@@ -10,8 +10,6 @@ v0.2는 화면에 글자를 출력하고, USB 키보드로 명령을 입력받�
 부팅, 시리얼, 타이머, 종료의 기초는 [GUIDE_0.1.md](GUIDE_0.1.md)에서 설명했습니다. 그 문서는 Pi 3 기준이라 주소와 펌웨어 파일 이름이 다르지만 원리는 같습니다. 여기서는 v0.2에서 새로 생긴 부분을 다룹니다.
 
 > **검증 상태:** QEMU 11.2.0(`raspi4b`)에서는 동작을 확인했습니다. 실제 보드에서는 아직 확인하지 않았습니다. 2장은 문서와 코드를 근거로 한 절차입니다.
->
-> **실기기에서는 아직 USB 키보드를 쓸 수 없습니다.** Pi 4의 USB-A 포트는 QEMU에서 쓰는 것과 다른 컨트롤러(PCIe에 연결된 xHCI)가 담당하고, 그 드라이버는 [아직 없습니다](docs/ROADMAP.md). 실기기에서는 화면에 출력하고 **시리얼로 입력**합니다.
 
 ---
 
@@ -22,14 +20,15 @@ v0.2는 화면에 글자를 출력하고, USB 키보드로 명령을 입력받�
 ### 실행
 
 ```powershell
-cargo xtask qemu -device usb-kbd -display gtk
+cargo xtask qemu -device qemu-xhci,id=x,bus=pcie.1 -device usb-kbd,bus=x.0 -display gtk
 ```
 
 QEMU 창이 뜨면 창을 클릭하고 바로 명령을 입력합니다. 같은 내용이 터미널에도 나오며, 터미널에서 입력해도 됩니다.
 
 | 옵션 | 의미 |
 |---|---|
-| `-device usb-kbd` | USB 키보드를 연결. 없으면 터미널로만 입력할 수 있음 |
+| `-device qemu-xhci,id=x,bus=pcie.1` | PCIe에 USB 컨트롤러(xHCI)를 연결. 실제 Pi 4의 USB-A 단자와 같은 구성 |
+| `-device usb-kbd,bus=x.0` | 그 컨트롤러에 USB 키보드를 연결. 없으면 터미널로만 입력할 수 있음 |
 | `-display gtk` | 보드의 HDMI 화면을 창으로 표시. 없으면 터미널에만 출력 |
 
 ### 예상 화면
@@ -40,17 +39,14 @@ kernel-with-rust v0.2.0-dev
   timer frequency : 62500000 Hz
   board revision  : 0xb03115
   ARM memory      : 960 MiB at 0x0
-  PCIe device     : none
-  USB controller  : DWC2 2.94a
-  USB device 1    : 0409:55aa [hub], full-speed
-  USB device 2    : 0627:0001 [keyboard], full-speed, hub 1 port 1
-  USB keyboard    : ready (device 2)
+  PCIe device     : 1b36:000d, class 0c0330
+  USB controller  : xHCI 1.00, 8 ports
+  USB device 1    : 0627:0001 [keyboard], high-speed, root port 5
+  USB keyboard    : ready (device 1)
 
 type `help` for a list of commands
 >
 ```
-
-키보드 하나만 연결했는데 허브가 함께 나오는 것은 정상입니다. QEMU가 허브를 자동으로 끼워 넣습니다.
 
 ### 명령
 
@@ -67,15 +63,21 @@ type `help` for a list of commands
 ### 다른 USB 구성 시험하기
 
 ```powershell
-cargo xtask qemu -device usb-kbd,port=1              # 허브 없이 직접 연결
+# 허브를 거쳐 연결 (실제 Pi 4와 비슷한 구성)
+cargo xtask qemu -device qemu-xhci,id=x,bus=pcie.1 -device usb-hub,bus=x.0,port=1 -device usb-kbd,bus=x.0,port=1.1
+
+# 다른 컨트롤러(DWC2, 실기기의 USB-C 단자)에 연결
+cargo xtask qemu -device usb-kbd
 cargo xtask qemu -device usb-kbd -device usb-mouse   # 장치 여러 개 (마우스는 인식만 함)
 ```
+
+DWC2에 연결하면 키보드 앞에 허브가 하나 더 나옵니다. QEMU가 자동으로 끼워 넣는 것이므로 정상입니다.
 
 ### 문제 해결
 
 | 증상 | 해결 |
 |---|---|
-| 창에서 입력이 안 됨 | 창을 클릭했는지, `-device usb-kbd`를 붙였는지, 부팅 메시지에 `USB keyboard : ready`가 있는지 확인합니다. |
+| 창에서 입력이 안 됨 | 창을 클릭했는지, `-device` 옵션 두 개를 모두 붙였는지, 부팅 메시지에 `USB keyboard : ready`가 있는지 확인합니다. |
 | 특수문자가 다르게 나옴 | US 자판만 지원합니다. |
 | 한글이 `?`로 나옴 | 화면 폰트에 ASCII만 있습니다. |
 | 터미널에 붙여넣은 글자가 일부 빠짐 | 시리얼 수신 버퍼가 16바이트라 한꺼번에 많이 보내면 넘칩니다. 직접 입력하거나 짧게 나눠 붙여넣습니다. |
@@ -88,8 +90,8 @@ cargo xtask qemu -device usb-kbd -device usb-mouse   # 장치 여러 개 (마우
 
 - Raspberry Pi 4 모델 B, USB-C 전원 어댑터 (5V 3A)
 - microSD 카드와 카드 리더
-- USB-TTL 시리얼 케이블 (**3.3V**). 아직 USB 키보드를 쓸 수 없어서 입력에 꼭 필요합니다.
-- HDMI 모니터와 **micro HDMI** 케이블 (화면 출력을 볼 때)
+- USB 키보드, HDMI 모니터와 **micro HDMI** 케이블
+- USB-TTL 시리얼 케이블 (**3.3V**). 키보드와 모니터가 되면 없어도 되지만, 처음 확인할 때는 문제를 찾기 위해 꼭 준비하세요.
 
 ### SD 카드 만들기
 
@@ -126,7 +128,8 @@ Pi 3에 필요했던 `bootcode.bin`은 필요 없습니다. Pi 4는 첫 부트�
 1. **전원을 끈 상태에서** 시리얼 케이블을 연결합니다. 핀 위치는 Pi 3과 같습니다: GND(6번) → GND, GPIO14(8번) → 케이블 RX, GPIO15(10번) → 케이블 TX. **5V 선(보통 빨간색)은 연결하지 마세요.** 보드가 손상될 수 있습니다.
 2. 터미널을 115200 baud, 8N1로 엽니다. 예: `putty -serial COM3 -sercfg 115200,8,n,1,N`
 3. 모니터는 USB-C 전원 단자에 가까운 쪽 micro HDMI(HDMI0)에 연결하고 켜 둡니다.
-4. 전원을 넣습니다.
+4. USB 키보드를 **USB-A 단자**에 꽂습니다. 검은색(USB 2)과 파란색(USB 3) 어느 쪽이든 됩니다. 부팅한 뒤에 꽂으면 인식하지 않습니다.
+5. 전원을 넣습니다.
 
 ### 예상 결과
 
@@ -135,17 +138,22 @@ QEMU와 비슷하지만 다음이 다를 것입니다.
 - `timer frequency`가 `54000000 Hz`입니다.
 - `board revision`은 보드의 메모리 용량과 생산 시기에 따라 다릅니다.
 - `ARM memory`는 1GB보다 작게 나옵니다. 메모리가 더 많은 보드여도 첫 번째 영역만 표시하기 때문입니다.
-- `PCIe device`에 `1106:3483, class 0c0330`(VL805)이 나오고, 그 아래에 `xHCI controller` 줄이 추가됩니다.
-- `USB devices : none`이 나옵니다. USB-A에 키보드를 꽂아도 같습니다. 커널이 확인하는 컨트롤러는 USB-C 단자에 연결된 것이기 때문입니다.
+- `PCIe device`에 `1106:3483, class 0c0330`(VL805)이 나옵니다.
+- 키보드 앞에 보드 내장 허브(`2109:3431 [hub], high-speed`)가 나오고, 키보드는 그 허브의 포트에 나옵니다.
+- 키보드의 번호와 속도는 제품에 따라 다릅니다. 대개 `low-speed`나 `full-speed`입니다.
 
 ### 확인 순서
 
 1. 시리얼에 배너가 나온다 → 부팅과 UART
 2. 모니터에 같은 내용이 나온다 → 메일박스와 프레임버퍼
-3. `USB controller`에 버전이 나온다 → USB 전원과 DWC2 리셋
-4. `PCIe device`에 `1106:3483`이, `xHCI controller`에 버전이 나온다 → PCIe 연결과 주소 창
-5. 시리얼로 `uptime`, `reboot`가 동작한다
-6. `shutdown`으로 멈추고 다시 부팅하지 않는다
+3. `PCIe device`에 `1106:3483`이 나온다 → PCIe 연결
+4. `USB controller`에 `xHCI`와 버전이 나온다 → 주소 창, VL805 펌웨어, 컨트롤러 초기화
+5. `2109:3431 [hub]`가 나온다 → 링과 전송(DMA)
+6. `[keyboard]`와 `USB keyboard : ready`가 나온다 → 내장 허브를 거친 통신
+7. `keytest`에서 글자가 나온다 → 키 입력
+8. 키보드로 `uptime`, `reboot`가 동작하고, `shutdown`으로 멈춘 뒤 다시 부팅하지 않는다
+
+중간에 막히면 시리얼 출력에서 `PCIe`와 `USB`로 시작하는 줄을 모두 기록해 두세요. 어느 단계의 문제인지 알 수 있습니다.
 
 ### 문제 해결
 
@@ -155,7 +163,9 @@ QEMU와 비슷하지만 다음이 다를 것입니다.
 | 초록색 LED가 규칙적으로 깜빡임 | 펌웨어가 부팅에 실패했다는 신호입니다. 펌웨어 파일을 다시 받습니다. |
 | 시리얼에는 나오는데 모니터는 검은 화면 | HDMI0 단자인지, 모니터를 켠 상태에서 전원을 넣었는지 확인합니다. 시리얼에 `screen unavailable`이 있으면 화면 할당에 실패한 것입니다. |
 | `PCIe device : error: ...` | `link down`이면 USB 칩과 연결되지 않은 것이고, `USB firmware load failed`이면 `start4.elf`가 오래된 것일 수 있습니다. 셸은 계속 쓸 수 있습니다. |
-| `USB controller : error: ...` | DWC2 초기화에 실패한 것입니다. 셸은 시리얼로 계속 쓸 수 있습니다. |
+| `USB controller : error: xHCI ...` | 컨트롤러가 응답하지 않는 것입니다. VL805 펌웨어가 올라가지 않았을 수 있습니다. 셸은 시리얼로 계속 쓸 수 있습니다. |
+| `SuperSpeed device not supported` | USB 3 저장장치 같은 장치가 꽂혀 있습니다. 지원하지 않을 뿐 문제는 아닙니다. |
+| 허브는 나오는데 키보드가 안 나옴 | 키보드를 뽑았다 꽂고 다시 부팅합니다. 다른 단자나 다른 키보드로도 확인합니다. |
 
 ---
 
@@ -181,9 +191,8 @@ _start → _start_rust → kernel_main
   ├─ Pl011::init()               시리얼 준비
   ├─ console::init_screen()      메일박스 → 프레임버퍼 → 화면 콘솔
   ├─ 배너, print_board_info()    메일박스로 보드 정보 조회
-  ├─ init_pcie()                 PCIe 연결, xHCI 컨트롤러 인식 (아직 사용하지 않음)
   ├─ init_usb()
-  │    ├─ Dwc2::new()            USB 전원, 컨트롤러 리셋, 호스트 모드
+  │    ├─ init_xhci()            PCIe 연결, xHCI 컨트롤러 초기화 (키보드가 없으면 init_dwc2())
   │    ├─ Bus::scan()            루트 포트 → 허브 → 하위 장치 열거
   │    └─ Bus::into_keyboard()   키보드 준비
   └─ shell::run(keyboard)        입력 대기 → 명령 실행 (반복)
@@ -230,11 +239,13 @@ _start → _start_rust → kernel_main
 Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 
 ```
-ARM ─┬─ DWC2 컨트롤러 ── 루트 포트 ── USB-C 단자 (전원과 겸용)      ← 구현됨
-     └─ PCIe ── VL805 (xHCI 컨트롤러) ── USB-A 단자 4개             ← 컨트롤러 인식까지
+ARM ─┬─ DWC2 컨트롤러 ── 루트 포트 ── USB-C 단자 (전원과 겸용)
+     └─ PCIe ── VL805 (xHCI 컨트롤러) ── USB-A 단자 4개
 ```
 
-지금 코드는 DWC2를 사용합니다. QEMU의 `-device usb-kbd`도 여기에 연결됩니다.
+xHCI에서 먼저 키보드를 찾고, 없으면 DWC2를 확인합니다. 두 컨트롤러는 다루는 방법이 전혀 다르지만, [host.rs](kernel/src/drivers/usb/host.rs)가 차이를 가려서 3.5, 3.6, 3.8의 코드는 함께 씁니다.
+
+USB의 원리는 DWC2 쪽이 더 잘 보입니다. 커널이 패킷 하나하나를 직접 다루기 때문입니다. 그래서 DWC2로 먼저 설명하고, xHCI는 [3.10](#310-xhci-pi-4의-usb-a-단자-xhci)에서 다룹니다.
 
 `Dwc2::new()`가 메일박스로 전원을 켜고, 컨트롤러를 리셋하고, 호스트(장치를 제어하는 쪽) 모드로 바꿉니다. `connect_root_port()`는 루트 포트에 장치가 있으면 리셋 신호를 60ms 동안 보내고 속도를 확인합니다.
 
@@ -293,7 +304,7 @@ DMA 버퍼는 스택이 아닌 고정된 자리에 둡니다. 채널이 늦게 �
 
 키 입력 확인(`poll.rs`)은 더 까다롭습니다. 1ms 프레임을 125µs짜리 마이크로프레임 8개로 나눠, 0번에서 시작 분할을, 2~5번에서 완료 분할을 보내야 합니다.
 
-QEMU의 허브는 full-speed라서 이 코드가 실행되지 않으며, 실기기에서도 확인하지 못했습니다. 앞으로 만들 xHCI는 분할 전송을 하드웨어가 대신 처리합니다.
+QEMU의 허브는 full-speed라서 이 코드가 실행되지 않으며, 실기기에서도 확인하지 못했습니다. xHCI는 분할 전송을 하드웨어가 대신 처리합니다.
 
 ### 3.8 키 입력을 문자로 ([keyboard/](kernel/src/drivers/usb/keyboard/mod.rs))
 
@@ -314,14 +325,37 @@ USB 키보드는 먼저 신호를 보내지 못합니다. 커널이 10ms 이하�
 
 `shutdown`의 종료 방법은 [v0.1 가이드 3.6](GUIDE_0.1.md#36-종료-powerrs)과 같습니다. `reboot`은 "멈춰라" 표시 없이 리셋만 하는 것입니다.
 
-### 3.10 코드 읽는 순서
+### 3.10 xHCI: Pi 4의 USB-A 단자 ([xhci/](kernel/src/drivers/usb/xhci/mod.rs))
+
+**먼저 PCIe를 켭니다** ([pcie.rs](kernel/src/drivers/pcie.rs)). xHCI 컨트롤러(VL805)는 별도의 칩이고 PCIe로 연결되어 있습니다. 연결을 확인하고 주소 창을 열면 VL805의 레지스터가 `0x6_0000_0000`에 나타납니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
+
+**일을 시키는 방법이 다릅니다.** DWC2는 레지스터에 전송을 하나씩 적지만, xHCI는 메모리에 있는 순환 목록인 **링**으로 대화합니다 ([ring.rs](kernel/src/drivers/usb/xhci/ring.rs)).
+
+```
+커널 ── 명령 링 ──────→ 컨트롤러     "새 장치에 주소를 줘"
+커널 ── 전송 링 ──────→ 컨트롤러     "이 장치에서 18바이트 읽어 줘" (엔드포인트마다 하나)
+커널 ←── 이벤트 링 ─── 컨트롤러     "끝났어, 결과는 성공"
+```
+
+1. 커널이 링에 할 일(TRB, 16바이트)을 적습니다.
+2. **도어벨** 레지스터에 써서 새 일이 있다고 알립니다.
+3. 컨트롤러가 일을 처리하고 이벤트 링에 결과를 적습니다.
+
+새 항목인지는 항목마다 있는 **사이클 비트**로 압니다. 쓰는 쪽은 링을 한 바퀴 돌 때마다 이 비트의 값을 뒤집습니다. 그래서 읽는 쪽은 기대한 값이면 새 항목, 아니면 지난 바퀴의 항목이라고 판단합니다.
+
+**컨트롤러가 더 많은 일을 합니다.** 주소 배정, 재시도, 분할 전송, 키보드를 확인하는 시점을 컨트롤러가 맡습니다. 대신 커널은 장치의 속도와 위치, 거쳐 온 허브를 **컨텍스트**라는 구조체로 알려 줍니다 ([context.rs](kernel/src/drivers/usb/xhci/context.rs)).
+
+**오류가 나면 엔드포인트가 멈춥니다.** 그대로 두면 다음 전송도 진행되지 않습니다. 그래서 `recover_endpoint()`가 엔드포인트를 리셋하고, 실패한 항목 다음부터 읽게 합니다 ([transfer.rs](kernel/src/drivers/usb/xhci/transfer.rs)).
+
+### 3.11 코드 읽는 순서
 
 1. [main.rs](kernel/src/main.rs): 전체 순서
 2. [shell/mod.rs](kernel/src/shell/mod.rs) → [line_editor.rs](kernel/src/shell/line_editor.rs): 하드웨어와 무관해서 읽기 쉬움
 3. [mailbox.rs](kernel/src/drivers/mailbox.rs) → [framebuffer.rs](kernel/src/drivers/framebuffer.rs) → [screen.rs](kernel/src/console/screen.rs): 화면
 4. [usb/mod.rs](kernel/src/drivers/usb/mod.rs) → [protocol.rs](kernel/src/drivers/usb/protocol.rs) → [device.rs](kernel/src/drivers/usb/device.rs): USB의 개념
 5. [bus.rs](kernel/src/drivers/usb/bus.rs) → [hub.rs](kernel/src/drivers/usb/hub.rs) → [keyboard/](kernel/src/drivers/usb/keyboard/mod.rs): 장치 찾기와 입력
-6. [dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs) → [channel.rs](kernel/src/drivers/usb/dwc2/channel.rs) → [split.rs](kernel/src/drivers/usb/dwc2/split.rs) → [poll.rs](kernel/src/drivers/usb/dwc2/poll.rs): 가장 어려운 하드웨어 제어
+6. [dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs) → [channel.rs](kernel/src/drivers/usb/dwc2/channel.rs) → [split.rs](kernel/src/drivers/usb/dwc2/split.rs) → [poll.rs](kernel/src/drivers/usb/dwc2/poll.rs): 패킷 단위의 하드웨어 제어
+7. [pcie.rs](kernel/src/drivers/pcie.rs) → [xhci/ring.rs](kernel/src/drivers/usb/xhci/ring.rs) → [transfer.rs](kernel/src/drivers/usb/xhci/transfer.rs) → [context.rs](kernel/src/drivers/usb/xhci/context.rs): Pi 4의 USB-A 단자
 
 ---
 

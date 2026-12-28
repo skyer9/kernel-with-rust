@@ -9,7 +9,8 @@ mod interrupts;
 mod poll;
 mod split;
 
-use super::Speed;
+use super::protocol::SetupPacket;
+use super::{ControlPipe, Link, Speed, TransferError, device};
 use crate::arch::timer;
 use crate::bsp::memory_map::USB_BASE;
 use crate::drivers::{mailbox, mmio};
@@ -87,14 +88,18 @@ const PORT_RESET: Duration = Duration::from_millis(60);
 /// 리셋 뒤 장치가 준비할 시간 (USB 2.0 규격: 10ms 이상).
 const RESET_RECOVERY: Duration = Duration::from_millis(20);
 
+/// 장치가 새 주소를 적용할 시간 (USB 2.0 규격: 2ms 이상).
+const SET_ADDRESS_RECOVERY: Duration = Duration::from_millis(10);
+
+/// 리셋 직후의 장치는 이 주소로 응답한다. 그래서 장치는 한 번에 하나씩만 열거해야 한다.
+const DEFAULT_ADDRESS: u8 = 0;
+
 pub enum Error {
     Power(mailbox::Error),
     /// 예상한 컨트롤러가 아니다 (GSNPSID 값).
     UnknownCore(u32),
     /// 컨트롤러가 제한 시간 안에 이 작업을 끝내지 못했다.
     Timeout(&'static str),
-    /// 리셋했지만 포트가 활성화되지 않았다.
-    PortNotEnabled,
 }
 
 impl fmt::Display for Error {
@@ -103,7 +108,6 @@ impl fmt::Display for Error {
             Self::Power(e) => write!(f, "cannot power on USB: {e}"),
             Self::UnknownCore(id) => write!(f, "unknown USB core {id:#x}"),
             Self::Timeout(what) => write!(f, "USB {what} timeout"),
-            Self::PortNotEnabled => write!(f, "USB port not enabled after reset"),
         }
     }
 }
@@ -148,7 +152,7 @@ impl Dwc2 {
 
     /// 루트 포트에 전원을 넣고, 장치가 있으면 리셋한 뒤 속도를 돌려준다.
     /// 장치가 없으면 `None`.
-    pub fn connect_root_port(&mut self) -> Result<Option<Speed>, Error> {
+    pub fn connect_root_port(&mut self) -> Result<Option<Speed>, device::Error> {
         modify_port(0, HPRT_POWER);
         if !timer::wait_until(CONNECT_TIMEOUT, port_connected) {
             return Ok(None);
@@ -164,7 +168,7 @@ impl Dwc2 {
 
         // 리셋이 끝나면 컨트롤러가 속도를 알아내고 포트를 활성화한다.
         if !timer::wait_until(REGISTER_TIMEOUT, || read(HPRT) & HPRT_ENABLED != 0) {
-            return Err(Error::PortNotEnabled);
+            return Err(device::Error::PortReset);
         }
         timer::spin_for(RESET_RECOVERY);
 
@@ -172,8 +176,32 @@ impl Dwc2 {
             0 => Ok(Some(Speed::High)),
             1 => Ok(Some(Speed::Full)),
             2 => Ok(Some(Speed::Low)),
-            _ => Err(Error::PortNotEnabled),
+            _ => Err(device::Error::PortReset),
         }
+    }
+}
+
+/// 장치의 주소를 정하는 일. xHCI와 달리 커널이 직접 한다.
+impl Dwc2 {
+    pub fn open_device(&self, link: Link) -> ControlPipe {
+        ControlPipe {
+            address: DEFAULT_ADDRESS,
+            link,
+            max_packet_size: link.speed.initial_packet_size(),
+        }
+    }
+
+    pub fn assign_address(
+        &mut self,
+        pipe: &mut ControlPipe,
+        max_packet_size: u16,
+        address: u8,
+    ) -> Result<(), TransferError> {
+        pipe.max_packet_size = max_packet_size;
+        self.control_no_data(pipe, &SetupPacket::set_address(address))?;
+        timer::spin_for(SET_ADDRESS_RECOVERY);
+        pipe.address = address;
+        Ok(())
     }
 }
 

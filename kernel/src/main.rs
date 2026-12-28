@@ -16,7 +16,7 @@ mod panic;
 mod shell;
 
 use arch::{cpu, timer};
-use drivers::usb::{bus::Bus, dwc2::Dwc2, keyboard::Keyboard, xhci::Xhci};
+use drivers::usb::{bus::Bus, dwc2::Dwc2, host::Host, keyboard::Keyboard, xhci::Xhci};
 use drivers::{mailbox, pcie, uart_pl011::Pl011};
 
 fn kernel_main() -> ! {
@@ -31,7 +31,6 @@ fn kernel_main() -> ! {
     println!("  exception level : EL{}", cpu::current_el());
     println!("  timer frequency : {} Hz", timer::frequency());
     print_board_info();
-    init_pcie();
     let keyboard = init_usb();
     println!();
 
@@ -54,45 +53,60 @@ fn print_board_info() {
     }
 }
 
-/// PCIe를 켜고, 연결된 장치가 USB-A 포트를 담당하는 xHCI 컨트롤러인지 확인한다.
-fn init_pcie() {
+/// USB 키보드를 찾는다. USB-A 단자(xHCI)를 먼저 보고, 없으면 USB-C 단자(DWC2)를 본다.
+/// 실패해도 UART 셸은 쓸 수 있으므로 계속 진행한다.
+fn init_usb() -> Option<Keyboard> {
+    find_keyboard(init_xhci()).or_else(|| find_keyboard(init_dwc2()))
+}
+
+/// 컨트롤러에 연결된 장치를 모두 찾은 뒤, 키보드가 있으면 돌려준다.
+fn find_keyboard(host: Option<Host>) -> Option<Keyboard> {
+    let mut bus = Bus::new(host?);
+    bus.scan();
+    bus.into_keyboard()
+}
+
+/// PCIe를 켜고, 거기에 연결된 xHCI 컨트롤러를 초기화한다.
+fn init_xhci() -> Option<Host> {
     let device = match pcie::init() {
         Ok(Some(device)) => device,
         Ok(None) => {
             println!("  PCIe device     : none");
-            return;
+            return None;
         }
         Err(e) => {
             println!("  PCIe device     : error: {e}");
-            return;
+            return None;
         }
     };
     println!(
         "  PCIe device     : {:04x}:{:04x}, class {:06x}",
         device.vendor, device.product, device.class
     );
-    if let Some(xhci) = Xhci::new(&device) {
-        let (major, minor) = xhci.version();
-        println!(
-            "  xHCI controller : version {major:x}.{minor:02x}, {} ports",
-            xhci.port_count()
-        );
+    match Xhci::new(&device)? {
+        Ok(usb) => {
+            let (major, minor) = usb.version();
+            let ports = usb.port_count();
+            println!("  USB controller  : xHCI {major:x}.{minor:02x}, {ports} ports");
+            Some(Host::Xhci(usb))
+        }
+        Err(e) => {
+            println!("  USB controller  : error: {e}");
+            None
+        }
     }
 }
 
-/// USB 컨트롤러를 켜고 연결된 장치를 모두 찾은 뒤, 키보드가 있으면 돌려준다.
-/// 실패해도 UART 셸은 쓸 수 있으므로 계속 진행한다.
-fn init_usb() -> Option<Keyboard> {
-    let usb = match Dwc2::new() {
-        Ok(usb) => usb,
+fn init_dwc2() -> Option<Host> {
+    match Dwc2::new() {
+        Ok(usb) => {
+            let (major, minor, revision) = usb.version();
+            println!("  USB controller  : DWC2 {major:x}.{minor:02x}{revision:x}");
+            Some(Host::Dwc2(usb))
+        }
         Err(e) => {
             println!("  USB controller  : error: {e}");
-            return None;
+            None
         }
-    };
-    let (major, minor, revision) = usb.version();
-    println!("  USB controller  : DWC2 {major:x}.{minor:02x}{revision:x}");
-    let mut bus = Bus::new(usb);
-    bus.scan();
-    bus.into_keyboard()
+    }
 }

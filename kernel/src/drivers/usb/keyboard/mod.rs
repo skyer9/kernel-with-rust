@@ -6,7 +6,7 @@
 mod keymap;
 
 use super::device::{Error, UsbDevice};
-use super::dwc2::Dwc2;
+use super::host::Host;
 use super::protocol::{KeyboardInterface, SetupPacket};
 use super::{InterruptPipe, Speed, TransferError};
 use crate::arch::timer;
@@ -20,7 +20,7 @@ const MAX_ERRORS: u32 = 3;
 const QUEUE_SIZE: usize = 8;
 
 pub struct Keyboard {
-    usb: Dwc2,
+    usb: Host,
     pipe: InterruptPipe,
     poll_interval: Duration,
     next_poll: Duration,
@@ -32,7 +32,7 @@ pub struct Keyboard {
 impl Keyboard {
     /// `device`의 키보드 인터페이스를 부트 프로토콜로 바꾸고 입력 받을 준비를 한다.
     pub fn new(
-        mut usb: Dwc2,
+        mut usb: Host,
         device: &UsbDevice,
         interface: &KeyboardInterface,
     ) -> Result<Self, Error> {
@@ -48,16 +48,15 @@ impl Keyboard {
             Err(e) => return Err(Error::Transfer("set idle", e)),
         }
 
-        let link = device.pipe.link;
+        let pipe = usb
+            .open_interrupt(&device.pipe, interface)
+            .map_err(|e| Error::Transfer("open interrupt endpoint", e))?;
+
+        let speed = device.pipe.link.speed;
         Ok(Self {
             usb,
-            pipe: InterruptPipe::new(
-                device.pipe.address,
-                link,
-                interface.endpoint,
-                interface.max_packet_size,
-            ),
-            poll_interval: poll_interval(link.speed, interface.interval).min(MAX_POLL_INTERVAL),
+            pipe,
+            poll_interval: poll_interval(speed, interface.interval).min(MAX_POLL_INTERVAL),
             next_poll: Duration::ZERO,
             errors: 0,
             decoder: KeyDecoder::new(),
