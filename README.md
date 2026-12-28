@@ -8,7 +8,7 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.7 USB 키보드까지 완료 (QEMU 검증, 실기기 미확인) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 구현 완료 (QEMU 검증), 실기기 확인 전 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
 현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
@@ -34,7 +34,8 @@ type `help` for a list of commands
 bye!
 ```
 
-명령은 아직 시리얼로만 입력합니다. USB 키보드는 `keytest` 명령으로 시험할 수 있고, 2.8단계에서 셸 입력에 연결합니다.
+명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 모니터와 키보드만 있으면 시리얼 케이블 없이도 쓸 수 있습니다.
+키보드는 부팅할 때 꽂혀 있어야 합니다. 실행 중에 꽂은 키보드는 인식하지 않습니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
 - **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
@@ -64,8 +65,8 @@ winget install SoftwareFreedomConservancy.QEMU
 
 ```powershell
 cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 현재 터미널로 입출력
-cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (입력은 터미널에)
-cargo xtask qemu -device usb-kbd -display gtk   # USB 키보드 연결. `keytest` 실행 후 QEMU 창에서 타이핑
+cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (키보드가 없으므로 입력은 터미널에)
+cargo xtask qemu -device usb-kbd -display gtk   # USB 키보드와 화면 연결. QEMU 창에서 바로 타이핑
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -130,7 +131,8 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 
 ### 7. 셸 ([kernel/src/shell/](kernel/src/shell/))
 
-- **줄 입력** ([line_editor.rs](kernel/src/shell/line_editor.rs)): UART에서 한 바이트씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
+- **줄 입력** ([line_editor.rs](kernel/src/shell/line_editor.rs)): 한 글자씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
+- **입력 장치** ([input.rs](kernel/src/shell/input.rs)): 시리얼과 USB 키보드가 같은 `InputDevice` trait을 구현합니다. 셸은 두 장치를 번갈아 확인하므로 어디에서 온 입력인지 구분하지 않습니다.
 - **명령 실행** ([mod.rs](kernel/src/shell/mod.rs)): 명령 표에서 이름이 같은 항목을 찾아 함수를 호출합니다. 표에 항목을 추가하면 새 명령이 생기고 `help`에도 자동으로 나옵니다.
 
 ### 8. USB ([kernel/src/drivers/usb/](kernel/src/drivers/usb/))
@@ -187,8 +189,8 @@ kernel-with-rust/
 
 ## 다음 단계
 
-v0.2에서는 모니터와 USB 키보드를 붙입니다. Pi 3의 USB는 DWC2 컨트롤러와 보드 내장 허브(LAN9514)를 거쳐야 해서, USB 호스트 드라이버와 허브 드라이버를 모두 직접 작성합니다.
-단계별 계획은 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
+v0.2의 기능은 모두 구현했고, 실제 Pi 3에서 확인하는 일이 남았습니다. 특히 분할 전송은 QEMU에서 실행되지 않으므로 실기기 확인이 꼭 필요합니다.
+v0.2의 단계별 내용과 이후 후보(인터럽트, MMU, 멀티코어)는 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
 
 ## 참고 자료
 

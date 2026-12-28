@@ -1,6 +1,6 @@
 //! 한 줄 입력기. 키 입력을 모아 한 줄을 완성하고, 입력한 글자를 화면에 되돌려 보여 준다.
 
-use crate::console;
+use super::input::InputDevice;
 
 /// 프롬프트까지 합쳐도 80칸 터미널에서 줄이 넘어가지 않는 길이.
 /// 덕분에 백스페이스가 윗줄로 넘어가는 경우를 처리하지 않아도 된다.
@@ -38,10 +38,10 @@ impl LineEditor {
     }
 
     /// Enter를 누를 때까지 기다렸다가 입력된 줄을 돌려준다.
-    pub fn read_line(&mut self) -> &str {
+    pub fn read_line(&mut self, input: &mut impl InputDevice) -> &str {
         self.len = 0;
         loop {
-            let byte = console::read_byte();
+            let byte = input.read_byte();
             if self.handle(byte) {
                 break;
             }

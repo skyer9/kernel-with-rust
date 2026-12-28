@@ -1,17 +1,19 @@
 //! 명령 셸: 한 줄을 읽고, 같은 이름의 명령을 찾아 실행한다.
 
+mod input;
 mod line_editor;
 
 use crate::arch::timer;
 use crate::bsp::power;
 use crate::drivers::{uart_pl011::Pl011, usb::keyboard::Keyboard};
+use input::Input;
 use line_editor::LineEditor;
 
 const PROMPT: &str = "> ";
 
 /// 명령이 사용할 수 있는 장치들.
 struct Shell {
-    keyboard: Option<Keyboard>,
+    input: Input,
 }
 
 struct Command {
@@ -49,12 +51,15 @@ static COMMANDS: [Command; 5] = [
 ];
 
 pub fn run(keyboard: Option<Keyboard>) -> ! {
-    let mut shell = Shell { keyboard };
+    let mut shell = Shell {
+        input: Input::new(keyboard),
+    };
     println!("type `help` for a list of commands");
     let mut editor = LineEditor::new();
     loop {
         print!("{PROMPT}");
-        shell.execute(editor.read_line().trim());
+        let line = editor.read_line(&mut shell.input).trim();
+        shell.execute(line);
     }
 }
 
@@ -81,17 +86,17 @@ fn uptime(_: &mut Shell) {
     println!("{}.{:03}s", up.as_secs(), up.subsec_millis());
 }
 
-/// USB 키보드로 입력한 글자를 그대로 보여 준다.
+/// USB 키보드로 입력한 글자를 그대로 보여 준다. 통신 오류도 모두 출력하므로 점검에 쓴다.
 /// 키보드가 동작하지 않아도 빠져나올 수 있도록 시리얼 입력으로도 끝낸다.
 fn keytest(shell: &mut Shell) {
     const ESCAPE: u8 = 0x1b;
-    let Some(keyboard) = &mut shell.keyboard else {
+    let Some(keyboard) = &mut shell.input.keyboard else {
         println!("no USB keyboard");
         return;
     };
     println!("type on the USB keyboard (Esc, or any serial input, to quit)");
     while Pl011::read_byte().is_none() {
-        match keyboard.poll() {
+        match keyboard.keyboard.poll() {
             Ok(Some(ESCAPE)) => break,
             Ok(Some(b'\r')) => println!(),
             Ok(Some(0x08)) => print!("\x08 \x08"),
