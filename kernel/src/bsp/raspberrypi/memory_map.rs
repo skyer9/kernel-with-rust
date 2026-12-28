@@ -9,6 +9,10 @@ pub const GPIO_BASE: usize = PERIPHERAL_BASE + 0x0020_0000;
 pub const UART0_BASE: usize = PERIPHERAL_BASE + 0x0020_1000; // PL011
 pub const USB_BASE: usize = PERIPHERAL_BASE + 0x0098_0000; // DWC2
 
+pub const PCIE_BASE: usize = 0xFD50_0000; // PCIe 컨트롤러 레지스터
+/// PCIe 장치의 레지스터가 보이는 영역. 4GB보다 위에 있다.
+pub const PCIE_WINDOW_BASE: usize = 0x6_0000_0000;
+
 /// GPU와 DMA 장치가 보는 RAM의 버스 주소. 0xC000_0000 영역은 GPU L2 캐시를 거치지 않는다.
 const BUS_ADDRESS_UNCACHED: u32 = 0xC000_0000;
 

@@ -16,8 +16,9 @@
 kernel-with-rust v0.2.0-dev
   exception level : EL2
   timer frequency : 62500000 Hz
-  board revision  : 0xa02082
+  board revision  : 0xb03115
   ARM memory      : 960 MiB at 0x0
+  PCIe device     : none
   USB controller  : DWC2 2.94a
   USB device 1    : 0409:55aa [hub], full-speed
   USB device 2    : 0627:0001 [keyboard], full-speed, hub 1 port 1
@@ -34,7 +35,7 @@ type `help` for a list of commands
 bye!
 ```
 
-명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 단, 키보드는 지금은 QEMU에서만 됩니다. Pi 4의 USB-A 포트에는 아직 없는 드라이버(PCIe, xHCI)가 필요해서, 실기기에서는 시리얼로 입력해야 합니다.
+명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 단, 키보드는 지금은 QEMU에서만 됩니다. Pi 4의 USB-A 포트에는 아직 없는 드라이버(xHCI)가 필요해서, 실기기에서는 시리얼로 입력해야 합니다.
 키보드는 부팅할 때 꽂혀 있어야 합니다. 실행 중에 꽂은 키보드는 인식하지 않습니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
@@ -143,7 +144,9 @@ Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 | 컨트롤러 | 연결된 단자 | 지원 |
 |---|---|---|
 | **DWC2** (칩 내장) | USB-C (전원 단자) | 구현됨. QEMU의 `-device usb-kbd`는 여기에 연결됨 |
-| **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | 아직 없음 ([로드맵](docs/ROADMAP.md) 2.9~2.10) |
+| **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | PCIe 연결과 컨트롤러 인식까지. 키보드는 아직 ([로드맵](docs/ROADMAP.md) 2.10) |
+
+**PCIe** ([pcie.rs](kernel/src/drivers/pcie.rs)): 부팅할 때 PCIe 컨트롤러를 리셋하고, ARM과 장치가 서로의 메모리를 볼 수 있는 주소 창을 연 뒤, 연결된 장치의 레지스터를 `0x6_0000_0000`에 배치합니다. 그러면 xHCI의 레지스터도 다른 주변장치처럼 읽고 쓸 수 있습니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
 
 아래는 DWC2에 대한 설명입니다. 장치 열거, 허브, 키보드의 개념은 xHCI에서도 같습니다.
 
@@ -190,7 +193,7 @@ kernel-with-rust/
 │     ├─ console/          print!/println!, 화면 콘솔, 폰트
 │     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
 │     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
-│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011, usb
+│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011, pcie, usb
 ├─ xtask/                  빌드/실행/배포 도우미
 └─ docs/ROADMAP.md         v0.2 이후 계획
 ```
@@ -199,7 +202,7 @@ kernel-with-rust/
 
 ## 다음 단계
 
-Pi 4의 USB-A 포트에서 키보드를 쓰려면 PCIe와 xHCI 드라이버가 필요합니다. 그다음 실제 보드에서 확인하면 v0.2가 완성됩니다.
+Pi 4의 USB-A 포트에서 키보드를 쓰려면 xHCI 드라이버가 필요합니다. 그다음 실제 보드에서 확인하면 v0.2가 완성됩니다.
 v0.2의 단계별 내용과 이후 후보(인터럽트, MMU, 멀티코어)는 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
 
 ## 참고 자료

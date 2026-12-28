@@ -30,6 +30,7 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 const TAG_BOARD_REVISION: u32 = 0x0001_0002;
 const TAG_ARM_MEMORY: u32 = 0x0001_0005;
 const TAG_SET_POWER_STATE: u32 = 0x0002_8001;
+const TAG_NOTIFY_XHCI_RESET: u32 = 0x0003_0058;
 const TAG_ALLOCATE_BUFFER: u32 = 0x0004_0001;
 const TAG_GET_PITCH: u32 = 0x0004_0008;
 const TAG_SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
@@ -119,6 +120,12 @@ pub fn power_on_usb() -> Result<(), Error> {
     } else {
         Err(Error::PowerFailed(state))
     }
+}
+
+/// PCIe의 USB 컨트롤러가 리셋되었다고 알려, 필요하면 그 펌웨어를 다시 올리게 한다.
+/// `address`는 PCI 장치 주소이다 (버스 << 20 | 장치 << 15 | 기능 << 12).
+pub fn notify_xhci_reset(address: u32) -> Result<(), Error> {
+    property(TAG_NOTIFY_XHCI_RESET, [address]).map(|_| ())
 }
 
 /// 32비트 색상의 프레임버퍼를 할당받는다.

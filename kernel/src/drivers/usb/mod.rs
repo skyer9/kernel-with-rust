@@ -13,6 +13,7 @@ pub mod dwc2;
 mod hub;
 pub mod keyboard;
 mod protocol;
+pub mod xhci;
 
 use core::fmt;
 

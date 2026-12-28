@@ -40,6 +40,7 @@ kernel-with-rust v0.2.0-dev
   timer frequency : 62500000 Hz
   board revision  : 0xb03115
   ARM memory      : 960 MiB at 0x0
+  PCIe device     : none
   USB controller  : DWC2 2.94a
   USB device 1    : 0409:55aa [hub], full-speed
   USB device 2    : 0627:0001 [keyboard], full-speed, hub 1 port 1
@@ -134,6 +135,7 @@ QEMU와 비슷하지만 다음이 다를 것입니다.
 - `timer frequency`가 `54000000 Hz`입니다.
 - `board revision`은 보드의 메모리 용량과 생산 시기에 따라 다릅니다.
 - `ARM memory`는 1GB보다 작게 나옵니다. 메모리가 더 많은 보드여도 첫 번째 영역만 표시하기 때문입니다.
+- `PCIe device`에 `1106:3483, class 0c0330`(VL805)이 나오고, 그 아래에 `xHCI controller` 줄이 추가됩니다.
 - `USB devices : none`이 나옵니다. USB-A에 키보드를 꽂아도 같습니다. 커널이 확인하는 컨트롤러는 USB-C 단자에 연결된 것이기 때문입니다.
 
 ### 확인 순서
@@ -141,8 +143,9 @@ QEMU와 비슷하지만 다음이 다를 것입니다.
 1. 시리얼에 배너가 나온다 → 부팅과 UART
 2. 모니터에 같은 내용이 나온다 → 메일박스와 프레임버퍼
 3. `USB controller`에 버전이 나온다 → USB 전원과 DWC2 리셋
-4. 시리얼로 `uptime`, `reboot`가 동작한다
-5. `shutdown`으로 멈추고 다시 부팅하지 않는다
+4. `PCIe device`에 `1106:3483`이, `xHCI controller`에 버전이 나온다 → PCIe 연결과 주소 창
+5. 시리얼로 `uptime`, `reboot`가 동작한다
+6. `shutdown`으로 멈추고 다시 부팅하지 않는다
 
 ### 문제 해결
 
@@ -151,6 +154,7 @@ QEMU와 비슷하지만 다음이 다를 것입니다.
 | 아무 출력도 없음 | TX/RX가 엇갈려 있는지, GND가 연결됐는지, SD 카드에 5개 파일이 모두 있는지 확인합니다. |
 | 초록색 LED가 규칙적으로 깜빡임 | 펌웨어가 부팅에 실패했다는 신호입니다. 펌웨어 파일을 다시 받습니다. |
 | 시리얼에는 나오는데 모니터는 검은 화면 | HDMI0 단자인지, 모니터를 켠 상태에서 전원을 넣었는지 확인합니다. 시리얼에 `screen unavailable`이 있으면 화면 할당에 실패한 것입니다. |
+| `PCIe device : error: ...` | `link down`이면 USB 칩과 연결되지 않은 것이고, `USB firmware load failed`이면 `start4.elf`가 오래된 것일 수 있습니다. 셸은 계속 쓸 수 있습니다. |
 | `USB controller : error: ...` | DWC2 초기화에 실패한 것입니다. 셸은 시리얼로 계속 쓸 수 있습니다. |
 
 ---
@@ -177,6 +181,7 @@ _start → _start_rust → kernel_main
   ├─ Pl011::init()               시리얼 준비
   ├─ console::init_screen()      메일박스 → 프레임버퍼 → 화면 콘솔
   ├─ 배너, print_board_info()    메일박스로 보드 정보 조회
+  ├─ init_pcie()                 PCIe 연결, xHCI 컨트롤러 인식 (아직 사용하지 않음)
   ├─ init_usb()
   │    ├─ Dwc2::new()            USB 전원, 컨트롤러 리셋, 호스트 모드
   │    ├─ Bus::scan()            루트 포트 → 허브 → 하위 장치 열거
@@ -226,7 +231,7 @@ Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 
 ```
 ARM ─┬─ DWC2 컨트롤러 ── 루트 포트 ── USB-C 단자 (전원과 겸용)      ← 구현됨
-     └─ PCIe ── VL805 (xHCI 컨트롤러) ── USB-A 단자 4개             ← 아직 없음
+     └─ PCIe ── VL805 (xHCI 컨트롤러) ── USB-A 단자 4개             ← 컨트롤러 인식까지
 ```
 
 지금 코드는 DWC2를 사용합니다. QEMU의 `-device usb-kbd`도 여기에 연결됩니다.

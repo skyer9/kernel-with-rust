@@ -16,8 +16,8 @@ mod panic;
 mod shell;
 
 use arch::{cpu, timer};
-use drivers::usb::{bus::Bus, dwc2::Dwc2, keyboard::Keyboard};
-use drivers::{mailbox, uart_pl011::Pl011};
+use drivers::usb::{bus::Bus, dwc2::Dwc2, keyboard::Keyboard, xhci::Xhci};
+use drivers::{mailbox, pcie, uart_pl011::Pl011};
 
 fn kernel_main() -> ! {
     Pl011::init();
@@ -31,6 +31,7 @@ fn kernel_main() -> ! {
     println!("  exception level : EL{}", cpu::current_el());
     println!("  timer frequency : {} Hz", timer::frequency());
     print_board_info();
+    init_pcie();
     let keyboard = init_usb();
     println!();
 
@@ -50,6 +51,32 @@ fn print_board_info() {
             memory.base
         ),
         Err(e) => println!("  ARM memory      : error: {e}"),
+    }
+}
+
+/// PCIe를 켜고, 연결된 장치가 USB-A 포트를 담당하는 xHCI 컨트롤러인지 확인한다.
+fn init_pcie() {
+    let device = match pcie::init() {
+        Ok(Some(device)) => device,
+        Ok(None) => {
+            println!("  PCIe device     : none");
+            return;
+        }
+        Err(e) => {
+            println!("  PCIe device     : error: {e}");
+            return;
+        }
+    };
+    println!(
+        "  PCIe device     : {:04x}:{:04x}, class {:06x}",
+        device.vendor, device.product, device.class
+    );
+    if let Some(xhci) = Xhci::new(&device) {
+        let (major, minor) = xhci.version();
+        println!(
+            "  xHCI controller : version {major:x}.{minor:02x}, {} ports",
+            xhci.port_count()
+        );
     }
 }
 
