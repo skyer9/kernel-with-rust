@@ -23,6 +23,10 @@ const SHUTDOWN_DELAY_SECS: u64 = 10;
 
 fn kernel_main() -> ! {
     Pl011::init();
+    // 화면이 없어도 UART만으로 계속 진행한다.
+    if let Err(e) = console::init_screen() {
+        println!("screen unavailable: {e}");
+    }
 
     println!();
     println!("kernel-with-rust v{}", env!("CARGO_PKG_VERSION"));

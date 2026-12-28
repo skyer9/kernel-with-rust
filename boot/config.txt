@@ -7,3 +7,6 @@ kernel_address=0x80000
 enable_uart=1
 dtoverlay=disable-bt
 init_uart_clock=48000000
+
+# 화면 가장자리의 검은 여백(오버스캔)을 없앤다
+disable_overscan=1

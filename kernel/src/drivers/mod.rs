@@ -1,5 +1,6 @@
 //! 장치 드라이버.
 
+pub mod framebuffer;
 pub mod gpio;
 pub mod mailbox;
 pub mod mmio;

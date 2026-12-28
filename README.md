@@ -8,9 +8,9 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.1 메일박스 완료 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.2 프레임버퍼까지 완료 (QEMU 검증) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
-현재 코드를 실행하면 시리얼 터미널에 다음과 같이 출력됩니다.
+현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력됩니다.
 
 ```
 kernel-with-rust v0.1.0
@@ -52,6 +52,7 @@ winget install SoftwareFreedomConservancy.QEMU
 
 ```powershell
 cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 출력은 현재 터미널에 나옴
+cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -103,9 +104,17 @@ ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가
 ### 5. 메일박스 ([kernel/src/drivers/mailbox.rs](kernel/src/drivers/mailbox.rs))
 
 GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼를 만들고 그 주소를 메일박스 레지스터에 쓰면, 펌웨어가 같은 버퍼에 응답을 채워 줍니다.
-지금은 보드 리비전과 메모리 크기를 조회합니다. 메모리 크기는 GPU에 할당된 몫을 뺀 값이라 환경마다 다릅니다 (QEMU는 960 MiB).
+보드 리비전과 메모리 크기를 조회하고, 프레임버퍼를 할당받는 데 사용합니다. 메모리 크기는 GPU에 할당된 몫을 뺀 값이라 환경마다 다릅니다 (QEMU는 960 MiB).
 
-### 6. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
+### 6. 화면 출력 ([kernel/src/console/](kernel/src/console/))
+
+- **프레임버퍼** ([framebuffer.rs](kernel/src/drivers/framebuffer.rs)): 메일박스로 1024×768, 32비트 화면을 요청하면 펌웨어가 메모리 영역을 내줍니다. 그 메모리에 색상 값을 쓰면 해당 픽셀이 바뀝니다.
+- **폰트** ([font.rs](kernel/src/console/font.rs)): 글자마다 8×8 비트맵이 있고, 비트가 1인 자리에 점을 찍습니다. 세로로 2배 늘려 8×16으로 그리므로 128칸 × 48줄이 나옵니다. ASCII만 지원하고 한글은 `?`로 표시합니다. 폰트는 퍼블릭 도메인인 [font8x8](https://github.com/dhepper/font8x8)을 사용합니다.
+- **스크롤** ([screen.rs](kernel/src/console/screen.rs)): 화면에 있는 글자를 따로 기억해 두고, 스크롤할 때 바뀐 칸만 다시 그립니다. 캐시가 꺼져 있어 픽셀을 읽고 옮기는 방식은 느리기 때문입니다.
+
+`println!`은 UART와 화면 양쪽으로 출력합니다. 화면을 준비하지 못하면 UART로만 출력하고 계속 진행합니다.
+
+### 7. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
 
 1. `cargo build --target aarch64-unknown-none-softfloat`로 ELF 파일을 만듭니다.
    - `softfloat` 타깃은 부동소수점/SIMD 명령을 만들지 않습니다. 그래서 FPU를 따로 켜지 않아도 안전합니다.
@@ -125,10 +134,10 @@ kernel-with-rust/
 │  └─ src/
 │     ├─ main.rs           kernel_main: 전체 시나리오
 │     ├─ panic.rs          패닉 처리
-│     ├─ console/          print!/println!
+│     ├─ console/          print!/println!, 화면 콘솔, 폰트
 │     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
 │     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
-│     └─ drivers/          mmio, gpio, mailbox, uart_pl011
+│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011
 ├─ xtask/                  빌드/실행/배포 도우미
 └─ docs/ROADMAP.md         v0.2 이후 계획
 ```

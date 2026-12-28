@@ -27,16 +27,30 @@ const TAG_RESPONSE: u32 = 1 << 31;
 
 /// GPU가 보는 RAM의 버스 주소. 0xC000_0000 영역은 GPU L2 캐시를 거치지 않는다.
 const BUS_ADDRESS_UNCACHED: u32 = 0xC000_0000;
+/// 버스 주소에서 이 비트만 남기면 ARM 물리 주소가 된다.
+const BUS_ADDRESS_MASK: u32 = 0x3FFF_FFFF;
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 
 const TAG_BOARD_REVISION: u32 = 0x0001_0002;
 const TAG_ARM_MEMORY: u32 = 0x0001_0005;
+const TAG_ALLOCATE_BUFFER: u32 = 0x0004_0001;
+const TAG_GET_PITCH: u32 = 0x0004_0008;
+const TAG_SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
+const TAG_SET_VIRTUAL_SIZE: u32 = 0x0004_8004;
+const TAG_SET_DEPTH: u32 = 0x0004_8005;
+const TAG_SET_PIXEL_ORDER: u32 = 0x0004_8006;
 
-/// 버퍼 구성: [전체 크기, 요청/응답 코드, 태그, 값 크기, 태그 코드, 값..., 끝 태그(0)]
-const HEADER_WORDS: usize = 5;
-const BUFFER_WORDS: usize = 32;
-const MAX_VALUES: usize = BUFFER_WORDS - HEADER_WORDS - 1;
+const BITS_PER_PIXEL: u32 = 32;
+/// 픽셀 값이 0x00RRGGBB가 되는 순서 (메모리에는 B, G, R 순으로 놓인다).
+const PIXEL_ORDER_BGR: u32 = 0;
+const FRAMEBUFFER_ALIGN: u32 = 4096;
+
+const BUFFER_WORDS: usize = 36;
+/// 전체 크기, 요청/응답 코드
+const MESSAGE_HEADER_WORDS: usize = 2;
+/// 태그 번호, 값 크기, 태그 코드
+const TAG_HEADER_WORDS: usize = 3;
 
 /// 주소의 하위 4비트가 채널 번호로 쓰이므로 16바이트로 정렬해야 한다.
 #[repr(C, align(16))]
@@ -49,6 +63,8 @@ pub enum Error {
     Rejected(u32),
     /// 펌웨어가 이 태그를 처리하지 않았다.
     UnsupportedTag(u32),
+    /// 펌웨어가 쓸 수 있는 프레임버퍼를 주지 않았다.
+    NoFramebuffer,
 }
 
 impl fmt::Display for Error {
@@ -57,6 +73,7 @@ impl fmt::Display for Error {
             Self::Timeout => write!(f, "mailbox timeout"),
             Self::Rejected(code) => write!(f, "mailbox request rejected ({code:#x})"),
             Self::UnsupportedTag(tag) => write!(f, "unsupported mailbox tag {tag:#x}"),
+            Self::NoFramebuffer => write!(f, "firmware returned no usable framebuffer"),
         }
     }
 }
@@ -65,6 +82,16 @@ impl fmt::Display for Error {
 pub struct MemoryRegion {
     pub base: u32,
     pub size: u32,
+}
+
+/// 펌웨어가 할당한 프레임버퍼.
+pub struct FramebufferInfo {
+    /// ARM 물리 주소
+    pub base: u32,
+    pub width: u32,
+    pub height: u32,
+    /// 한 줄의 바이트 수
+    pub pitch: u32,
 }
 
 pub fn board_revision() -> Result<u32, Error> {
@@ -77,34 +104,113 @@ pub fn arm_memory() -> Result<MemoryRegion, Error> {
     Ok(MemoryRegion { base, size })
 }
 
-/// 태그 하나짜리 프로퍼티 요청을 보내고 응답 값을 돌려받는다.
-/// `N`은 요청과 응답 중 더 긴 쪽의 워드 수이다.
+/// 32비트 색상의 프레임버퍼를 할당받는다.
+/// 펌웨어가 설정과 할당을 함께 처리하도록 태그를 모두 한 메시지에 담는다.
+pub fn allocate_framebuffer(width: u32, height: u32) -> Result<FramebufferInfo, Error> {
+    let mut request = Message::new();
+    let physical_size = request.push(TAG_SET_PHYSICAL_SIZE, [width, height]);
+    request.push(TAG_SET_VIRTUAL_SIZE, [width, height]);
+    let depth = request.push(TAG_SET_DEPTH, [BITS_PER_PIXEL]);
+    request.push(TAG_SET_PIXEL_ORDER, [PIXEL_ORDER_BGR]);
+    let buffer = request.push(TAG_ALLOCATE_BUFFER, [FRAMEBUFFER_ALIGN, 0]);
+    let pitch = request.push(TAG_GET_PITCH, [0]);
+
+    let response = request.send()?;
+    let [width, height] = response.get(physical_size)?;
+    let [depth] = response.get(depth)?;
+    let [bus_address, size] = response.get(buffer)?;
+    let [pitch] = response.get(pitch)?;
+
+    // 이 값들로 메모리에 직접 쓰게 되므로 서로 맞는지 먼저 확인한다.
+    let base = bus_address & BUS_ADDRESS_MASK;
+    let row_bytes = u64::from(width) * u64::from(BITS_PER_PIXEL / 8);
+    let needed = u64::from(pitch) * u64::from(height);
+    if base == 0
+        || needed == 0
+        || depth != BITS_PER_PIXEL
+        || u64::from(pitch) < row_bytes
+        || u64::from(size) < needed
+    {
+        return Err(Error::NoFramebuffer);
+    }
+    Ok(FramebufferInfo {
+        base,
+        width,
+        height,
+        pitch,
+    })
+}
+
+/// 태그 하나짜리 요청을 보내고 응답 값을 돌려받는다.
 fn property<const N: usize>(tag: u32, values: [u32; N]) -> Result<[u32; N], Error> {
-    const { assert!(N <= MAX_VALUES) };
+    let mut request = Message::new();
+    let slot = request.push(tag, values);
+    request.send()?.get(slot)
+}
 
-    let mut buffer = Buffer([0; BUFFER_WORDS]);
-    buffer.0[0] = size_of::<Buffer>() as u32;
-    buffer.0[1] = REQUEST;
-    buffer.0[2] = tag;
-    buffer.0[3] = (N * size_of::<u32>()) as u32;
-    buffer.0[4] = REQUEST;
-    buffer.0[HEADER_WORDS..HEADER_WORDS + N].copy_from_slice(&values);
-    // 나머지는 0이므로 끝 태그가 이미 들어 있다.
+/// 메시지 안에서 태그 하나가 차지하는 위치. `N`은 값의 워드 수이다.
+#[derive(Clone, Copy)]
+struct Slot<const N: usize> {
+    start: usize,
+}
 
-    let ptr = &raw mut buffer.0;
-    exchange(ptr as usize as u32)?;
-    // SAFETY: 살아 있는 지역 버퍼이다. GPU가 바꾼 값을 읽어야 하므로 volatile로 읽는다.
-    let response = unsafe { ptr.read_volatile() };
+/// 프로퍼티 메시지. 요청을 보내면 펌웨어가 같은 자리에 응답을 덮어쓴다.
+///
+/// 구성: [전체 크기, 요청/응답 코드, 태그들..., 끝 태그(0)]
+/// 태그 하나: [태그 번호, 값 크기, 태그 코드, 값...]
+struct Message {
+    buffer: Buffer,
+    len: usize,
+}
 
-    if response[1] != RESPONSE_OK {
-        return Err(Error::Rejected(response[1]));
+impl Message {
+    fn new() -> Self {
+        let mut buffer = Buffer([0; BUFFER_WORDS]);
+        buffer.0[0] = size_of::<Buffer>() as u32;
+        buffer.0[1] = REQUEST;
+        Self {
+            buffer,
+            len: MESSAGE_HEADER_WORDS,
+        }
     }
-    if response[4] & TAG_RESPONSE == 0 {
-        return Err(Error::UnsupportedTag(tag));
+
+    /// 태그를 추가한다. `N`은 요청과 응답 중 더 긴 쪽의 워드 수이다.
+    fn push<const N: usize>(&mut self, tag: u32, values: [u32; N]) -> Slot<N> {
+        let start = self.len;
+        let end = start + TAG_HEADER_WORDS + N;
+        assert!(end < BUFFER_WORDS, "mailbox message too long"); // 끝 태그 자리를 남긴다
+        self.buffer.0[start] = tag;
+        self.buffer.0[start + 1] = (N * size_of::<u32>()) as u32;
+        self.buffer.0[start + 2] = REQUEST;
+        self.buffer.0[start + TAG_HEADER_WORDS..end].copy_from_slice(&values);
+        self.len = end;
+        Slot { start }
     }
-    let mut result = [0; N];
-    result.copy_from_slice(&response[HEADER_WORDS..HEADER_WORDS + N]);
-    Ok(result)
+
+    fn send(mut self) -> Result<Response, Error> {
+        let ptr = &raw mut self.buffer.0;
+        exchange(ptr as usize as u32)?;
+        // SAFETY: 살아 있는 지역 버퍼이다. GPU가 바꾼 값을 읽어야 하므로 volatile로 읽는다.
+        let words = unsafe { ptr.read_volatile() };
+        if words[1] != RESPONSE_OK {
+            return Err(Error::Rejected(words[1]));
+        }
+        Ok(Response(words))
+    }
+}
+
+struct Response([u32; BUFFER_WORDS]);
+
+impl Response {
+    fn get<const N: usize>(&self, slot: Slot<N>) -> Result<[u32; N], Error> {
+        let tag = &self.0[slot.start..];
+        if tag[2] & TAG_RESPONSE == 0 {
+            return Err(Error::UnsupportedTag(tag[0]));
+        }
+        let mut values = [0; N];
+        values.copy_from_slice(&tag[TAG_HEADER_WORDS..TAG_HEADER_WORDS + N]);
+        Ok(values)
+    }
 }
 
 /// 버퍼 주소를 GPU에 넘기고 같은 주소가 돌아올 때까지 기다린다.
