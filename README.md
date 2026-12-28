@@ -40,6 +40,7 @@ bye!
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
 - **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
 
+실행 방법과 코드 설명은 [GUIDE_0.2.md](GUIDE_0.2.md)에 자세히 있습니다.
 v0.1(10초 뒤 자동 종료)의 코드와 설명은 `v0.1-boot` 태그와 [GUIDE_0.1.md](GUIDE_0.1.md)에 있습니다.
 
 ## 준비물
