@@ -1,7 +1,9 @@
 //! 장치 열거(enumeration): 새로 연결된 장치에 주소를 주고, 무엇인지 알아내고, 사용할 수 있게 한다.
 
 use super::dwc2::Dwc2;
-use super::protocol::{self, ConfigurationHeader, DeviceDescriptor, Interface, SetupPacket};
+use super::protocol::{
+    self, ConfigurationHeader, DeviceDescriptor, Interface, KeyboardInterface, SetupPacket,
+};
 use super::{ControlPipe, Link, Speed, TransferError};
 use crate::arch::timer;
 use core::fmt;
@@ -106,7 +108,15 @@ impl UsbDevice {
     }
 
     pub fn interfaces(&self) -> impl Iterator<Item = Interface> {
-        protocol::interfaces(&self.configuration[..self.configuration_len])
+        protocol::interfaces(self.configuration())
+    }
+
+    pub fn keyboard_interface(&self) -> Option<KeyboardInterface> {
+        KeyboardInterface::find(self.configuration())
+    }
+
+    fn configuration(&self) -> &[u8] {
+        &self.configuration[..self.configuration_len]
     }
 }
 

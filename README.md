@@ -8,7 +8,7 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.6 USB 허브까지 완료 (QEMU 검증, 실기기 미확인) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.7 USB 키보드까지 완료 (QEMU 검증, 실기기 미확인) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
 현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
@@ -21,18 +21,20 @@ kernel-with-rust v0.2.0-dev
   USB controller  : DWC2 2.94a
   USB device 1    : 0409:55aa [hub], full-speed
   USB device 2    : 0627:0001 [keyboard], full-speed, hub 1 port 1
+  USB keyboard    : ready (device 2)
 
 type `help` for a list of commands
 > help
   help      show this list
   uptime    show time since power on
+  keytest   show what you type on the USB keyboard
   reboot    restart the system
   shutdown  power off the system
 > shutdown
 bye!
 ```
 
-입력은 아직 시리얼로만 받습니다. USB는 허브를 포함해 연결된 장치를 모두 찾는 데까지 되어 있고, 키보드 입력은 2.7~2.8단계에서 추가합니다.
+명령은 아직 시리얼로만 입력합니다. USB 키보드는 `keytest` 명령으로 시험할 수 있고, 2.8단계에서 셸 입력에 연결합니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
 - **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
@@ -63,7 +65,7 @@ winget install SoftwareFreedomConservancy.QEMU
 ```powershell
 cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 현재 터미널로 입출력
 cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (입력은 터미널에)
-cargo xtask qemu -device usb-kbd   # USB 키보드를 연결한 상태로 실행 (지금은 인식만 함)
+cargo xtask qemu -device usb-kbd -display gtk   # USB 키보드 연결. `keytest` 실행 후 QEMU 창에서 타이핑
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -147,6 +149,8 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 **허브** ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs)): Pi 3B의 USB 포트는 모두 보드에 내장된 허브 뒤에 있습니다. 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
 
 **분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 실기기의 내장 허브는 고속(480 Mbit/s)이지만 키보드는 대개 느립니다(1.5 또는 12 Mbit/s). 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
+
+**키보드** ([keyboard/](kernel/src/drivers/usb/keyboard/), [dwc2/poll.rs](kernel/src/drivers/usb/dwc2/poll.rs)): 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾸고, 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 키보드는 "지금 눌려 있는 키 목록"을 보내므로, 직전 목록과 비교해 새로 눌린 키만 문자로 바꿉니다. 누르고 있을 때의 반복 입력도 커널이 만듭니다. US 자판만 지원하고, Caps Lock은 동작하지만 표시등은 켜지지 않습니다.
 
 USB 초기화에 실패해도 오류만 출력하고 셸은 계속 실행됩니다.
 

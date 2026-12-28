@@ -6,6 +6,7 @@ use super::Link;
 use super::device::{Error, UsbDevice};
 use super::dwc2::Dwc2;
 use super::hub::Hub;
+use super::keyboard::Keyboard;
 
 const MAX_DEVICES: usize = 16;
 /// 리셋부터 열거까지 시도하는 횟수. 첫 리셋 뒤에 응답하지 않는 장치가 있다.
@@ -59,6 +60,26 @@ impl Bus {
                 self.scan_hub(index);
             }
             index += 1;
+        }
+    }
+
+    /// 처음 찾은 키보드를 사용할 수 있게 준비한다. 컨트롤러는 키보드가 넘겨받는다.
+    pub fn into_keyboard(self) -> Option<Keyboard> {
+        let (device, interface) = self
+            .devices
+            .iter()
+            .flatten()
+            .find_map(|d| Some((d, d.keyboard_interface()?)))?;
+        let address = device.pipe.address;
+        match Keyboard::new(self.usb, device, &interface) {
+            Ok(keyboard) => {
+                println!("  USB keyboard    : ready (device {address})");
+                Some(keyboard)
+            }
+            Err(e) => {
+                println!("  USB keyboard    : error: {e}");
+                None
+            }
         }
     }
 

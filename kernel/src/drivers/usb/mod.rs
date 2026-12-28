@@ -4,12 +4,14 @@
 //! - `protocol`: USB 규격의 요청과 디스크립터 형식.
 //! - `device`: 장치 하나의 열거.
 //! - `hub`: 허브의 포트 제어.
+//! - `keyboard`: 키보드 입력.
 //! - `bus`: 허브를 따라가며 모든 장치 찾기.
 
 pub mod bus;
 mod device;
 pub mod dwc2;
 mod hub;
+pub mod keyboard;
 mod protocol;
 
 use core::fmt;
@@ -56,6 +58,28 @@ pub struct ControlPipe {
     pub address: u8,
     pub link: Link,
     pub max_packet_size: u16,
+}
+
+/// 새 데이터가 있는지 주기적으로 확인하는 통로 (장치 → 호스트).
+pub struct InterruptPipe {
+    address: u8,
+    link: Link,
+    endpoint: u8,
+    max_packet_size: u16,
+    /// 다음 데이터 패킷이 DATA1인지. DATA0과 DATA1이 번갈아 온다.
+    data1: bool,
+}
+
+impl InterruptPipe {
+    pub fn new(address: u8, link: Link, endpoint: u8, max_packet_size: u16) -> Self {
+        Self {
+            address,
+            link,
+            endpoint,
+            max_packet_size,
+            data1: false, // 장치를 설정한 직후에는 DATA0부터 시작한다
+        }
+    }
 }
 
 pub enum TransferError {

@@ -4,18 +4,23 @@ mod line_editor;
 
 use crate::arch::timer;
 use crate::bsp::power;
-use crate::drivers::uart_pl011::Pl011;
+use crate::drivers::{uart_pl011::Pl011, usb::keyboard::Keyboard};
 use line_editor::LineEditor;
 
 const PROMPT: &str = "> ";
 
+/// 명령이 사용할 수 있는 장치들.
+struct Shell {
+    keyboard: Option<Keyboard>,
+}
+
 struct Command {
     name: &'static str,
     description: &'static str,
-    run: fn(),
+    run: fn(&mut Shell),
 }
 
-static COMMANDS: [Command; 4] = [
+static COMMANDS: [Command; 5] = [
     Command {
         name: "help",
         description: "show this list",
@@ -25,6 +30,11 @@ static COMMANDS: [Command; 4] = [
         name: "uptime",
         description: "show time since power on",
         run: uptime,
+    },
+    Command {
+        name: "keytest",
+        description: "show what you type on the USB keyboard",
+        run: keytest,
     },
     Command {
         name: "reboot",
@@ -38,43 +48,70 @@ static COMMANDS: [Command; 4] = [
     },
 ];
 
-pub fn run() -> ! {
+pub fn run(keyboard: Option<Keyboard>) -> ! {
+    let mut shell = Shell { keyboard };
     println!("type `help` for a list of commands");
     let mut editor = LineEditor::new();
     loop {
         print!("{PROMPT}");
-        execute(editor.read_line().trim());
+        shell.execute(editor.read_line().trim());
     }
 }
 
-fn execute(line: &str) {
-    if line.is_empty() {
-        return;
-    }
-    match COMMANDS.iter().find(|c| c.name == line) {
-        Some(command) => (command.run)(),
-        None => println!("unknown command: {line} (try `help`)"),
+impl Shell {
+    fn execute(&mut self, line: &str) {
+        if line.is_empty() {
+            return;
+        }
+        match COMMANDS.iter().find(|c| c.name == line) {
+            Some(command) => (command.run)(self),
+            None => println!("unknown command: {line} (try `help`)"),
+        }
     }
 }
 
-fn help() {
+fn help(_: &mut Shell) {
     for command in &COMMANDS {
         println!("  {:<10}{}", command.name, command.description);
     }
 }
 
-fn uptime() {
+fn uptime(_: &mut Shell) {
     let up = timer::uptime();
     println!("{}.{:03}s", up.as_secs(), up.subsec_millis());
 }
 
-fn reboot() {
+/// USB 키보드로 입력한 글자를 그대로 보여 준다.
+/// 키보드가 동작하지 않아도 빠져나올 수 있도록 시리얼 입력으로도 끝낸다.
+fn keytest(shell: &mut Shell) {
+    const ESCAPE: u8 = 0x1b;
+    let Some(keyboard) = &mut shell.keyboard else {
+        println!("no USB keyboard");
+        return;
+    };
+    println!("type on the USB keyboard (Esc, or any serial input, to quit)");
+    while Pl011::read_byte().is_none() {
+        match keyboard.poll() {
+            Ok(Some(ESCAPE)) => break,
+            Ok(Some(b'\r')) => println!(),
+            Ok(Some(0x08)) => print!("\x08 \x08"),
+            Ok(Some(byte @ b' '..=b'~')) => print!("{}", char::from(byte)),
+            // 나머지 제어 문자는 ^C처럼 표시한다.
+            Ok(Some(byte)) => print!("^{}", char::from(byte ^ 0x40)),
+            Ok(None) => {}
+            Err(e) => println!("keyboard error: {e}"),
+        }
+    }
+    println!();
+}
+
+fn reboot(_: &mut Shell) {
     println!("rebooting...");
     Pl011::flush();
     power::reboot()
 }
 
-fn shutdown() {
+fn shutdown(_: &mut Shell) {
     println!("bye!");
     Pl011::flush();
     power::power_off()

@@ -4,12 +4,13 @@
 //! 활성화하면, 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 쓴다(DMA).
 //! 한 번에 전송 하나만 하므로 채널 0만 쓴다.
 
+use super::poll::frame_number;
 use super::split::{Phase, Step, next_step};
 use super::{Dwc2, REGISTER_TIMEOUT, interrupts, modify, read, write};
 use crate::arch::{cpu, timer};
 use crate::bsp::memory_map::{USB_BASE, bus_address};
 use crate::drivers::usb::protocol::SetupPacket;
-use crate::drivers::usb::{ControlPipe, Speed, SplitRoute, TransferError};
+use crate::drivers::usb::{ControlPipe, InterruptPipe, Link, Speed, SplitRoute, TransferError};
 use core::cell::UnsafeCell;
 use core::time::Duration;
 
@@ -21,10 +22,13 @@ const HCINTMSK: usize = CHANNEL + 0x0c;
 const HCTSIZ: usize = CHANNEL + 0x10;
 const HCDMA: usize = CHANNEL + 0x14;
 
+const HCCHAR_ENDPOINT_SHIFT: u32 = 11;
 const HCCHAR_DIRECTION_IN: u32 = 1 << 15;
 const HCCHAR_LOW_SPEED: u32 = 1 << 17;
+const HCCHAR_TYPE_SHIFT: u32 = 18;
 const HCCHAR_ONE_PACKET_PER_FRAME: u32 = 1 << 20;
 const HCCHAR_ADDRESS_SHIFT: u32 = 22;
+const HCCHAR_ODD_FRAME: u32 = 1 << 29;
 const HCCHAR_DISABLE: u32 = 1 << 30;
 const HCCHAR_ENABLE: u32 = 1 << 31;
 
@@ -41,28 +45,30 @@ const HCSPLT_COMPLETE: u32 = 1 << 16;
 const HCSPLT_ENABLE: u32 = 1 << 31;
 
 // 패킷 종류(PID). 데이터 패킷은 DATA0과 DATA1을 번갈아 써서 중복이나 누락을 알아낸다.
-const PID_DATA0: u32 = 0;
-const PID_DATA1: u32 = 2;
+pub const PID_DATA0: u32 = 0;
+pub const PID_DATA1: u32 = 2;
 const PID_SETUP: u32 = 3;
 
 /// 전송 단계 하나의 제한 시간. 장치가 준비되지 않아 재시도하는 시간도 포함한다.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(1);
+/// 인터럽트 전송은 몇 프레임 안에 끝나야 한다.
+const INTERRUPT_TIMEOUT: Duration = Duration::from_millis(5);
 /// 통신 오류가 나면 이 횟수까지 시도한다.
 const MAX_ATTEMPTS: u32 = 3;
 
-const DMA_BUFFER_SIZE: usize = 1024;
+pub const DMA_BUFFER_SIZE: usize = 1024;
 
 /// 컨트롤러가 직접 읽고 쓰는 버퍼. DWC2는 4바이트 정렬을 요구한다.
 ///
 /// 스택이 아닌 고정된 자리에 둔다. 채널이 제때 멈추지 않아 컨트롤러가 뒤늦게
 /// 값을 쓰더라도 다른 데이터를 망가뜨리지 않는다.
 #[repr(C, align(64))]
-struct DmaBuffer(UnsafeCell<[u8; DMA_BUFFER_SIZE]>);
+pub struct DmaBuffer(UnsafeCell<[u8; DMA_BUFFER_SIZE]>);
 
 // SAFETY: 코어 하나만 쓰고 인터럽트가 없으므로 동시에 접근할 수 없다.
 unsafe impl Sync for DmaBuffer {}
 
-static DMA_BUFFER: DmaBuffer = DmaBuffer(UnsafeCell::new([0; DMA_BUFFER_SIZE]));
+pub static DMA_BUFFER: DmaBuffer = DmaBuffer(UnsafeCell::new([0; DMA_BUFFER_SIZE]));
 
 impl DmaBuffer {
     fn copy_from(&self, data: &[u8]) {
@@ -74,7 +80,7 @@ impl DmaBuffer {
         }
     }
 
-    fn copy_to(&self, data: &mut [u8]) {
+    pub fn copy_to(&self, data: &mut [u8]) {
         assert!(data.len() <= DMA_BUFFER_SIZE);
         let base = self.0.get().cast::<u8>();
         for (i, byte) in data.iter_mut().enumerate() {
@@ -89,27 +95,65 @@ impl DmaBuffer {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Direction {
+pub enum Direction {
     /// 호스트 → 장치
     Out,
     /// 장치 → 호스트
     In,
 }
 
+/// 전송 종류. 값은 HCCHAR의 엔드포인트 종류이다.
+#[derive(Clone, Copy, PartialEq)]
+enum TransferType {
+    Control = 0,
+    Interrupt = 3,
+}
+
+/// 통신할 상대: 어느 장치의 어느 엔드포인트인가.
+pub struct Target {
+    address: u8,
+    link: Link,
+    endpoint: u8,
+    transfer_type: TransferType,
+    max_packet_size: u16,
+}
+
+impl Target {
+    fn control(pipe: &ControlPipe) -> Self {
+        Self {
+            address: pipe.address,
+            link: pipe.link,
+            endpoint: 0,
+            transfer_type: TransferType::Control,
+            max_packet_size: pipe.max_packet_size,
+        }
+    }
+
+    pub fn interrupt(pipe: &InterruptPipe) -> Self {
+        Self {
+            address: pipe.address,
+            link: pipe.link,
+            endpoint: pipe.endpoint,
+            transfer_type: TransferType::Interrupt,
+            max_packet_size: pipe.max_packet_size,
+        }
+    }
+}
+
 /// 채널을 한 번 실행할 때의 설정.
-struct Run {
-    direction: Direction,
-    pid: u32,
+pub struct Run {
+    pub direction: Direction,
+    pub pid: u32,
     /// `DMA_BUFFER` 안의 시작 위치
-    offset: usize,
-    size: usize,
-    packets: usize,
-    split: Option<(SplitRoute, Phase)>,
+    pub offset: usize,
+    pub size: usize,
+    pub packets: usize,
+    pub split: Option<(SplitRoute, Phase)>,
 }
 
 /// 채널이 멈췄을 때의 상태.
-struct Halt {
-    interrupts: u32,
+pub struct Halt {
+    pub interrupts: u32,
     transfer_size: u32,
 }
 
@@ -118,7 +162,7 @@ impl Halt {
         self.interrupts & flags != 0
     }
 
-    fn bytes_left(&self) -> usize {
+    pub fn bytes_left(&self) -> usize {
         (self.transfer_size & HCTSIZ_SIZE_MASK) as usize
     }
 
@@ -216,7 +260,7 @@ impl Dwc2 {
             };
 
             let halt = self.run_channel(
-                pipe,
+                &Target::control(pipe),
                 &Run {
                     direction,
                     pid,
@@ -317,7 +361,7 @@ impl Dwc2 {
                 _ => packet.size,
             };
             let halt = self.run_channel(
-                pipe,
+                &Target::control(pipe),
                 &Run {
                     size,
                     split: Some((route, phase)),
@@ -349,7 +393,7 @@ impl Dwc2 {
     }
 
     /// 채널을 한 번 실행하고 멈출 때까지 기다린다.
-    fn run_channel(&mut self, pipe: &ControlPipe, run: &Run) -> Result<Halt, TransferError> {
+    pub fn run_channel(&mut self, target: &Target, run: &Run) -> Result<Halt, TransferError> {
         write(HCINTMSK, 0);
         write(HCINT, interrupts::ALL); // 1을 쓰면 지워진다
         write(HCSPLT, split_register(run.split));
@@ -361,22 +405,33 @@ impl Dwc2 {
         );
         write(HCDMA, DMA_BUFFER.bus_address() + run.offset as u32);
 
-        // 엔드포인트 번호와 종류(컨트롤)는 모두 0이라 따로 적지 않는다.
-        let mut character = u32::from(pipe.max_packet_size)
+        let mut character = u32::from(target.max_packet_size)
+            | (u32::from(target.endpoint) << HCCHAR_ENDPOINT_SHIFT)
+            | ((target.transfer_type as u32) << HCCHAR_TYPE_SHIFT)
             | HCCHAR_ONE_PACKET_PER_FRAME
-            | (u32::from(pipe.address) << HCCHAR_ADDRESS_SHIFT);
+            | (u32::from(target.address) << HCCHAR_ADDRESS_SHIFT);
         if run.direction == Direction::In {
             character |= HCCHAR_DIRECTION_IN;
         }
-        if pipe.link.speed == Speed::Low {
+        if target.link.speed == Speed::Low {
             character |= HCCHAR_LOW_SPEED;
         }
+        let timeout = match target.transfer_type {
+            TransferType::Control => TRANSFER_TIMEOUT,
+            TransferType::Interrupt => {
+                // 다음 프레임에 실행한다. 그 번호가 홀수인지 짝수인지 알려 주어야 한다.
+                if frame_number().is_multiple_of(2) {
+                    character |= HCCHAR_ODD_FRAME;
+                }
+                INTERRUPT_TIMEOUT
+            }
+        };
         // 버퍼 내용이 메모리에 모두 쓰인 뒤에 시작해야 한다.
         cpu::data_sync_barrier();
         write(HCCHAR, character | HCCHAR_ENABLE);
 
         let halted = || read(HCINT) & interrupts::HALTED != 0;
-        if !timer::wait_until(TRANSFER_TIMEOUT, halted) {
+        if !timer::wait_until(timeout, halted) {
             // 장치가 계속 기다리라고 하면(NAK) 하드웨어가 끝없이 재시도한다. 강제로 멈춘다.
             modify(HCCHAR, 0, HCCHAR_ENABLE | HCCHAR_DISABLE);
             timer::wait_until(REGISTER_TIMEOUT, halted);

@@ -12,6 +12,7 @@ const DEVICE_WRITE: u8 = 0x00;
 const HUB_READ: u8 = 0xa0;
 const PORT_READ: u8 = 0xa3;
 const PORT_WRITE: u8 = 0x23;
+const HID_WRITE: u8 = 0x21; // 대상: 인터페이스
 
 const REQUEST_GET_STATUS: u8 = 0;
 const REQUEST_CLEAR_FEATURE: u8 = 1;
@@ -19,10 +20,13 @@ const REQUEST_SET_FEATURE: u8 = 3;
 const REQUEST_SET_ADDRESS: u8 = 5;
 const REQUEST_GET_DESCRIPTOR: u8 = 6;
 const REQUEST_SET_CONFIGURATION: u8 = 9;
+const REQUEST_HID_SET_IDLE: u8 = 0x0a;
+const REQUEST_HID_SET_PROTOCOL: u8 = 0x0b;
 
 const DESCRIPTOR_DEVICE: u8 = 1;
 const DESCRIPTOR_CONFIGURATION: u8 = 2;
 const DESCRIPTOR_INTERFACE: u8 = 4;
+const DESCRIPTOR_ENDPOINT: u8 = 5;
 const DESCRIPTOR_HUB: u8 = 0x29;
 
 const CLASS_HUB: u8 = 0x09;
@@ -76,6 +80,16 @@ impl SetupPacket {
 
     pub fn clear_port_feature(port: u8, feature: PortFeature) -> Self {
         Self::without_data(PORT_WRITE, REQUEST_CLEAR_FEATURE, feature as u16, port)
+    }
+
+    /// 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾼다.
+    pub fn set_boot_protocol(interface: u8) -> Self {
+        Self::without_data(HID_WRITE, REQUEST_HID_SET_PROTOCOL, 0, interface)
+    }
+
+    /// 상태가 바뀔 때만 보고하게 한다 (반복 주기 0 = 무한대).
+    pub fn set_idle(interface: u8) -> Self {
+        Self::without_data(HID_WRITE, REQUEST_HID_SET_IDLE, 0, interface)
     }
 
     fn get_descriptor(request_type: u8, kind: u8, length: u16) -> Self {
@@ -169,8 +183,24 @@ pub struct Interface {
 impl Interface {
     const SIZE: usize = 9;
 
+    fn parse(descriptor: &[u8]) -> Option<Self> {
+        // 같은 기능의 다른 설정(alternate setting)은 쓰지 않는다.
+        (is_descriptor(descriptor, DESCRIPTOR_INTERFACE, Self::SIZE) && descriptor[3] == 0).then(
+            || Self {
+                class: descriptor[5],
+                subclass: descriptor[6],
+                protocol: descriptor[7],
+            },
+        )
+    }
+
     pub fn is_hub(&self) -> bool {
         self.class == CLASS_HUB
+    }
+
+    /// 부트 프로토콜을 지원하는 키보드인지.
+    fn is_keyboard(&self) -> bool {
+        (self.class, self.subclass, self.protocol) == (0x03, 0x01, 0x01)
     }
 
     pub fn description(&self) -> &'static str {
@@ -186,17 +216,54 @@ impl Interface {
 }
 
 /// 구성 디스크립터 전체에서 인터페이스를 찾는다.
-/// 같은 기능의 다른 설정(alternate setting)은 건너뛴다.
 pub fn interfaces(configuration: &[u8]) -> impl Iterator<Item = Interface> {
     Descriptors {
         rest: configuration,
     }
-    .filter(|d| is_descriptor(d, DESCRIPTOR_INTERFACE, Interface::SIZE) && d[3] == 0)
-    .map(|d| Interface {
-        class: d[5],
-        subclass: d[6],
-        protocol: d[7],
-    })
+    .filter_map(Interface::parse)
+}
+
+/// 키보드 인터페이스와, 키 입력을 읽을 엔드포인트.
+pub struct KeyboardInterface {
+    pub number: u8,
+    pub endpoint: u8,
+    pub max_packet_size: u16,
+    /// 확인 주기. 단위는 장치 속도에 따라 다르다.
+    pub interval: u8,
+}
+
+impl KeyboardInterface {
+    const ENDPOINT_SIZE: usize = 7;
+
+    /// 구성 디스크립터에서 첫 번째 키보드를 찾는다.
+    pub fn find(configuration: &[u8]) -> Option<Self> {
+        let mut keyboard = None;
+        for d in (Descriptors {
+            rest: configuration,
+        }) {
+            if d[1] == DESCRIPTOR_INTERFACE {
+                // 이후의 엔드포인트는 이 인터페이스에 속한다.
+                keyboard = Interface::parse(d)
+                    .filter(Interface::is_keyboard)
+                    .map(|_| d[2]);
+            } else if is_descriptor(d, DESCRIPTOR_ENDPOINT, Self::ENDPOINT_SIZE)
+                && let Some(number) = keyboard
+            {
+                let is_input = d[2] & 0x80 != 0;
+                let is_interrupt = d[3] & 0b11 == 3;
+                let max_packet_size = u16::from_le_bytes([d[4], d[5]]) & 0x7ff;
+                if is_input && is_interrupt && max_packet_size > 0 {
+                    return Some(Self {
+                        number,
+                        endpoint: d[2] & 0x0f,
+                        max_packet_size,
+                        interval: d[6],
+                    });
+                }
+            }
+        }
+        None
+    }
 }
 
 /// 이어 붙은 디스크립터를 하나씩 잘라 낸다. 길이가 잘못되었으면 거기서 멈춘다.

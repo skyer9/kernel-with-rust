@@ -5,6 +5,7 @@
 
 mod channel;
 mod interrupts;
+mod poll;
 mod split;
 
 use super::Speed;
@@ -26,6 +27,7 @@ const GSNPSID: usize = USB_BASE + 0x040;
 const HPTXFSIZ: usize = USB_BASE + 0x100;
 // 호스트 모드 레지스터
 const HCFG: usize = USB_BASE + 0x400;
+const HFNUM: usize = USB_BASE + 0x408;
 const HPRT: usize = USB_BASE + 0x440;
 // 전원/클럭 제어
 const PCGCTL: usize = USB_BASE + 0xe00;

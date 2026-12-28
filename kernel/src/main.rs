@@ -16,7 +16,7 @@ mod panic;
 mod shell;
 
 use arch::{cpu, timer};
-use drivers::usb::{bus::Bus, dwc2::Dwc2};
+use drivers::usb::{bus::Bus, dwc2::Dwc2, keyboard::Keyboard};
 use drivers::{mailbox, uart_pl011::Pl011};
 
 fn kernel_main() -> ! {
@@ -31,10 +31,10 @@ fn kernel_main() -> ! {
     println!("  exception level : EL{}", cpu::current_el());
     println!("  timer frequency : {} Hz", timer::frequency());
     print_board_info();
-    init_usb();
+    let keyboard = init_usb();
     println!();
 
-    shell::run()
+    shell::run(keyboard)
 }
 
 /// 메일박스로 펌웨어에 물어본 보드 정보를 출력한다.
@@ -53,17 +53,19 @@ fn print_board_info() {
     }
 }
 
-/// USB 컨트롤러를 켜고 연결된 장치를 모두 찾는다.
+/// USB 컨트롤러를 켜고 연결된 장치를 모두 찾은 뒤, 키보드가 있으면 돌려준다.
 /// 실패해도 UART 셸은 쓸 수 있으므로 계속 진행한다.
-fn init_usb() {
+fn init_usb() -> Option<Keyboard> {
     let usb = match Dwc2::new() {
         Ok(usb) => usb,
         Err(e) => {
             println!("  USB controller  : error: {e}");
-            return;
+            return None;
         }
     };
     let (major, minor, revision) = usb.version();
     println!("  USB controller  : DWC2 {major:x}.{minor:02x}{revision:x}");
-    Bus::new(usb).scan();
+    let mut bus = Bus::new(usb);
+    bus.scan();
+    bus.into_keyboard()
 }
