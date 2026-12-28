@@ -8,26 +8,33 @@
 | 버전 | 기능 | 상태 |
 |---|---|---|
 | **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.2 프레임버퍼까지 완료 (QEMU 검증) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 진행 중: 2.3 셸까지 완료 (QEMU 검증) ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
-현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력됩니다.
+현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
 ```
-kernel-with-rust v0.1.0
+kernel-with-rust v0.2.0-dev
   exception level : EL2
-  timer frequency : 19200000 Hz
+  timer frequency : 62500000 Hz
   board revision  : 0xa02082
-  ARM memory      : 948 MiB at 0x0
+  ARM memory      : 960 MiB at 0x0
 
-shutting down in 10s...
-shutting down in 9s...
-...
-shutting down in 1s...
-uptime 12.345s, bye!
+type `help` for a list of commands
+> help
+  help      show this list
+  uptime    show time since power on
+  reboot    restart the system
+  shutdown  power off the system
+> shutdown
+bye!
 ```
 
-- **QEMU:** 출력이 끝나면 QEMU 프로세스가 종료됩니다.
-- **실기기:** 출력이 끝나면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
+입력은 아직 시리얼로만 받습니다. USB 키보드는 2.4~2.8단계에서 추가합니다.
+
+- **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
+- **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
+
+v0.1(10초 뒤 자동 종료)의 코드와 설명은 `v0.1-boot` 태그와 [GUIDE_0.1.md](GUIDE_0.1.md)에 있습니다.
 
 ## 준비물
 
@@ -51,8 +58,8 @@ winget install SoftwareFreedomConservancy.QEMU
 ## 사용법
 
 ```powershell
-cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 출력은 현재 터미널에 나옴
-cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시
+cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 현재 터미널로 입출력
+cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (입력은 터미널에)
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
 ```
@@ -85,21 +92,22 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
 ### 2. 시리얼 출력 ([kernel/src/drivers/](kernel/src/drivers/))
 
 - **MMIO:** 주변장치는 특정 메모리 주소에 매핑되어 있습니다. BCM2837에서는 `0x3F00_0000`부터입니다. `read_volatile`/`write_volatile`로 그 주소를 읽고 쓰면 장치를 제어할 수 있습니다 (`mmio.rs`).
-- **GPIO:** GPIO14/15 핀의 기능을 ALT0로 바꿔 PL011 UART에 연결합니다 (`gpio.rs`).
+- **GPIO:** GPIO14/15 핀의 기능을 ALT0로 바꿔 PL011 UART에 연결합니다. 케이블이 없을 때 가짜 입력이 들어오지 않도록 풀업도 켭니다 (`gpio.rs`).
 - **PL011 UART:** 통신 속도(115200)와 데이터 형식(8N1)을 설정하고, 송신 FIFO가 비면 한 바이트씩 씁니다 (`uart_pl011.rs`).
 - **console:** `core::fmt::Write`를 구현해서 `println!` 매크로로 서식 있는 문자열을 출력합니다.
 
 ### 3. 시간 재기 ([kernel/src/arch/aarch64/timer.rs](kernel/src/arch/aarch64/timer.rs))
 
 ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가하는 카운터이고, `CNTFRQ_EL0`는 그 주파수입니다 (실기기 19.2MHz, QEMU 62.5MHz).
-`경과 시간 = 카운터 증가량 / 주파수`로 계산해서 1초 대기를 10번 반복합니다.
+`경과 시간 = 카운터 증가량 / 주파수`로 계산합니다. `uptime` 명령과 메일박스의 응답 제한 시간에 사용합니다.
 
-### 4. 종료 ([kernel/src/bsp/raspberrypi/power.rs](kernel/src/bsp/raspberrypi/power.rs))
+### 4. 종료와 재부팅 ([kernel/src/bsp/raspberrypi/power.rs](kernel/src/bsp/raspberrypi/power.rs))
 
 라즈베리파이에는 소프트웨어로 전원을 끊는 회로가 없습니다. 그래서 환경별로 다르게 처리하고, cargo feature로 고릅니다.
 
 - **실기기 (기본):** 워치독의 리셋 상태 레지스터(`PM_RSTS`)에 "partition 63"을 기록한 뒤 워치독 리셋을 일으킵니다. 펌웨어는 이 값을 보고 커널을 다시 부팅하지 않고 멈춥니다. Linux가 쓰는 것과 같은 방법입니다.
 - **QEMU (`--features qemu`):** semihosting의 `SYS_EXIT` 호출로 QEMU 프로세스를 종료합니다. `cargo xtask qemu`가 이 feature를 자동으로 켭니다.
+- **재부팅 (`reboot`):** "partition 63" 표시 없이 워치독 리셋만 일으킵니다. QEMU도 워치독을 에뮬레이션하므로 양쪽이 같은 코드를 씁니다.
 
 ### 5. 메일박스 ([kernel/src/drivers/mailbox.rs](kernel/src/drivers/mailbox.rs))
 
@@ -114,7 +122,12 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 
 `println!`은 UART와 화면 양쪽으로 출력합니다. 화면을 준비하지 못하면 UART로만 출력하고 계속 진행합니다.
 
-### 7. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
+### 7. 셸 ([kernel/src/shell/](kernel/src/shell/))
+
+- **줄 입력** ([line_editor.rs](kernel/src/shell/line_editor.rs)): UART에서 한 바이트씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
+- **명령 실행** ([mod.rs](kernel/src/shell/mod.rs)): 명령 표에서 이름이 같은 항목을 찾아 함수를 호출합니다. 표에 항목을 추가하면 새 명령이 생기고 `help`에도 자동으로 나옵니다.
+
+### 8. 빌드 ([xtask/src/main.rs](xtask/src/main.rs))
 
 1. `cargo build --target aarch64-unknown-none-softfloat`로 ELF 파일을 만듭니다.
    - `softfloat` 타깃은 부동소수점/SIMD 명령을 만들지 않습니다. 그래서 FPU를 따로 켜지 않아도 안전합니다.
@@ -132,8 +145,9 @@ kernel-with-rust/
 │  ├─ build.rs             링커 스크립트 연결
 │  ├─ link.ld              메모리 배치 (0x80000 시작)
 │  └─ src/
-│     ├─ main.rs           kernel_main: 전체 시나리오
+│     ├─ main.rs           kernel_main: 초기화 후 셸 실행
 │     ├─ panic.rs          패닉 처리
+│     ├─ shell/            줄 입력, 명령 실행
 │     ├─ console/          print!/println!, 화면 콘솔, 폰트
 │     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
 │     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료

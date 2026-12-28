@@ -31,6 +31,7 @@ pub fn uptime() -> Duration {
 }
 
 /// `d` 동안 바쁜 대기.
+#[expect(dead_code, reason = "v0.2 USB 초기화(2.4단계)에서 다시 쓴다")]
 pub fn spin_for(d: Duration) {
     let f = frequency();
     let ticks = d.as_secs() * f + u64::from(d.subsec_nanos()) * f / NANOS_PER_SEC;

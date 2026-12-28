@@ -15,7 +15,11 @@ const CR: usize = UART0_BASE + 0x30;
 const ICR: usize = UART0_BASE + 0x44;
 
 const FR_BUSY: u32 = 1 << 3;
+const FR_RXFE: u32 = 1 << 4;
 const FR_TXFF: u32 = 1 << 5;
+
+/// 받은 바이트의 오류 표시 (프레이밍, 패리티, 브레이크, 오버런)
+const DR_ERRORS: u32 = 0b1111 << 8;
 
 const LCRH_FEN: u32 = 1 << 4;
 const LCRH_WLEN_8: u32 = 0b11 << 5;
@@ -52,6 +56,19 @@ impl Pl011 {
                 core::hint::spin_loop();
             }
             mmio::write(DR, u32::from(byte));
+        }
+    }
+
+    /// 받은 바이트가 있으면 꺼낸다. 기다리지 않는다.
+    pub fn read_byte() -> Option<u8> {
+        // SAFETY: PL011 레지스터는 유효한 MMIO 주소이다.
+        unsafe {
+            if mmio::read(FR) & FR_RXFE != 0 {
+                return None;
+            }
+            let data = mmio::read(DR);
+            // 통신 오류가 표시된 바이트는 버린다.
+            (data & DR_ERRORS == 0).then_some(data as u8)
         }
     }
 

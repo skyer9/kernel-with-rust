@@ -1,8 +1,8 @@
-//! kernel-with-rust v0.1
+//! kernel-with-rust
 //!
-//! 부팅 → UART 초기화 → 10초 대기 → 종료.
+//! 부팅 → UART와 화면 초기화 → 보드 정보 출력 → 셸.
 //!
-//! 실행 흐름: 펌웨어 → `_start` (boot.s) → `_start_rust` (boot.rs) → `kernel_main`
+//! 실행 흐름: 펌웨어 → `_start` (boot.s) → `_start_rust` (boot.rs) → `kernel_main` → `shell::run`
 
 #![no_std]
 #![no_main]
@@ -13,13 +13,10 @@ mod arch;
 mod bsp;
 mod drivers;
 mod panic;
+mod shell;
 
 use arch::{cpu, timer};
-use bsp::power;
-use core::time::Duration;
 use drivers::{mailbox, uart_pl011::Pl011};
-
-const SHUTDOWN_DELAY_SECS: u64 = 10;
 
 fn kernel_main() -> ! {
     Pl011::init();
@@ -35,16 +32,7 @@ fn kernel_main() -> ! {
     print_board_info();
     println!();
 
-    for remaining in (1..=SHUTDOWN_DELAY_SECS).rev() {
-        println!("shutting down in {remaining}s...");
-        timer::spin_for(Duration::from_secs(1));
-    }
-
-    let up = timer::uptime();
-    println!("uptime {}.{:03}s, bye!", up.as_secs(), up.subsec_millis());
-    Pl011::flush();
-
-    power::power_off()
+    shell::run()
 }
 
 /// 메일박스로 펌웨어에 물어본 보드 정보를 출력한다.

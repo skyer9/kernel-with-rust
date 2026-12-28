@@ -19,7 +19,7 @@ git switch main                 # 최신 코드로 복귀
 ```
 
 이 문서는 태그 이후에 작성되어서, 태그로 이동하면 폴더에서 보이지 않습니다.
-`main`에는 v0.2 기능이 계속 추가되므로 출력과 코드가 이 문서와 다를 수 있습니다. 예를 들어 보드 정보가 더 출력되고, 같은 내용이 화면에도 나옵니다.
+**이 문서의 실행 방법과 코드 설명은 이 태그를 기준으로 합니다.** `main`은 v0.2를 개발 중이라 10초 카운트다운 대신 명령을 입력받는 셸이 실행됩니다.
 
 ---
 
@@ -307,7 +307,7 @@ CPU를 쉬게 하지 않는 단순한 방식(busy wait)이며, 타이머 인터�
 
 ## 직접 바꿔 보기
 
-[kernel/src/main.rs](kernel/src/main.rs)를 수정하고 `cargo xtask qemu`로 확인해 보세요.
+`v0.1-boot` 태그로 이동한 뒤 [kernel/src/main.rs](kernel/src/main.rs)를 수정하고 `cargo xtask qemu`로 확인해 보세요.
 
 - `SHUTDOWN_DELAY_SECS`를 `3`으로 바꿔 대기 시간 줄이기
 - `Pl011::init()` 다음에 `println!`으로 원하는 문장 출력하기

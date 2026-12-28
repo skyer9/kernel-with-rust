@@ -3,7 +3,6 @@
 
 pub const PERIPHERAL_BASE: usize = 0x3F00_0000;
 
-#[cfg(not(feature = "qemu"))] // QEMU 빌드는 semihosting으로 종료하므로 쓰지 않는다
 pub const PM_BASE: usize = PERIPHERAL_BASE + 0x0010_0000; // 전원 관리 / 워치독
 pub const MAILBOX_BASE: usize = PERIPHERAL_BASE + 0x0000_B880; // VideoCore 메일박스
 pub const GPIO_BASE: usize = PERIPHERAL_BASE + 0x0020_0000;

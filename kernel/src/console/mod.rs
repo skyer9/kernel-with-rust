@@ -1,4 +1,5 @@
-//! `print!` / `println!` 매크로. UART와 화면(준비된 경우) 양쪽으로 출력한다.
+//! 콘솔 입출력. `print!` / `println!`은 UART와 화면(준비된 경우) 양쪽으로 출력하고,
+//! 입력은 지금은 UART에서만 받는다.
 
 mod font;
 mod screen;
@@ -48,6 +49,16 @@ pub fn init_screen() -> Result<(), mailbox::Error> {
     let screen = Screen::new(Framebuffer::new(SCREEN_WIDTH, SCREEN_HEIGHT)?);
     SCREEN.with(|slot| *slot = Some(screen));
     Ok(())
+}
+
+/// 입력이 들어올 때까지 기다렸다가 한 바이트를 돌려준다.
+pub fn read_byte() -> u8 {
+    loop {
+        if let Some(byte) = Pl011::read_byte() {
+            return byte;
+        }
+        core::hint::spin_loop();
+    }
 }
 
 #[doc(hidden)]
