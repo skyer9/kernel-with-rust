@@ -33,7 +33,7 @@ pub fn reboot() -> ! {
 
 /// 다음 부팅 때 쓸 파티션을 기록하고, 워치독으로 보드 전체를 리셋한다.
 fn watchdog_reset(partition: u32) -> ! {
-    // SAFETY: PM 레지스터는 BCM2837의 유효한 MMIO 주소이다.
+    // SAFETY: PM 레지스터는 BCM2711의 유효한 MMIO 주소이다.
     unsafe {
         let rsts = mmio::read(PM_RSTS) & PM_VALUE_MASK & !PM_RSTS_PARTITION_MASK;
         mmio::write(PM_RSTS, PM_PASSWORD | rsts | partition);

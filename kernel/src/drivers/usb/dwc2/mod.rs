@@ -1,7 +1,8 @@
 //! DWC2 (Synopsys DesignWare USB 2.0 OTG) 호스트 컨트롤러.
 //!
 //! OTG 컨트롤러라서 호스트와 장치 역할을 모두 할 수 있다. 여기서는 호스트로만 쓴다.
-//! 포트는 하나(루트 포트)이고, Pi 3B 실기기에서는 여기에 보드 내장 허브가 연결되어 있다.
+//! 포트는 하나(루트 포트)이다. Pi 4 실기기에서는 이 포트가 전원용 USB-C 단자에 연결되어 있고,
+//! USB-A 단자는 PCIe에 연결된 다른 컨트롤러(xHCI)가 담당한다.
 
 mod channel;
 mod interrupts;
@@ -36,7 +37,7 @@ const PCGCTL: usize = USB_BASE + 0xe00;
 const CORE_ID_MASK: u32 = 0xffff_f000;
 const CORE_ID_OTG2: u32 = 0x4f54_2000;
 
-/// BCM2837 전용: DMA로 쓴 데이터가 메모리에 도착할 때까지 기다린다.
+/// 라즈베리파이 전용: DMA로 쓴 데이터가 메모리에 도착할 때까지 기다린다.
 const GAHBCFG_WAIT_FOR_WRITES: u32 = 1 << 4;
 const GAHBCFG_DMA_ENABLE: u32 = 1 << 5;
 
@@ -72,7 +73,7 @@ const HPRT_SPEED_MASK: u32 = 0b11;
 const HPRT_WRITE_1_TO_CLEAR: u32 =
     HPRT_CONNECT_DETECTED | HPRT_ENABLED | HPRT_ENABLE_CHANGED | HPRT_OVERCURRENT_CHANGED;
 
-// 컨트롤러 내부 FIFO 메모리(Pi 3: 4080워드)를 용도별로 나눈다. 단위는 4바이트 워드.
+// 컨트롤러 내부 FIFO 메모리(4080워드)를 용도별로 나눈다. 단위는 4바이트 워드.
 const RX_FIFO_WORDS: u32 = 1024;
 const NON_PERIODIC_TX_FIFO_WORDS: u32 = 1024;
 const PERIODIC_TX_FIFO_WORDS: u32 = 1024;

@@ -8,14 +8,6 @@ pub fn current_el() -> u64 {
     (el >> 2) & 0b11
 }
 
-/// 대략 `n` 사이클 동안 바쁜 대기 (하드웨어 셋업 타이밍용).
-pub fn spin_cycles(n: usize) {
-    for _ in 0..n {
-        // SAFETY: nop은 아무 일도 하지 않는다.
-        unsafe { asm!("nop", options(nomem, nostack)) };
-    }
-}
-
 /// 영원히 잠든다.
 pub fn wait_forever() -> ! {
     loop {

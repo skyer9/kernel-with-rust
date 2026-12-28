@@ -1,4 +1,4 @@
-# Raspberry Pi 3 펌웨어 설정 (SD 카드 boot 파티션에 복사)
+# Raspberry Pi 4 펌웨어 설정 (SD 카드 boot 파티션에 복사)
 arm_64bit=1
 kernel=kernel8.img
 kernel_address=0x80000

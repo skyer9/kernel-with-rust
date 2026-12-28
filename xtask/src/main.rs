@@ -1,7 +1,7 @@
 //! 빌드 도우미. 사용법: `cargo xtask <command>`
 //!
 //!   build            실기기용 target/kernel8.img 생성
-//!   qemu [args...]   QEMU용으로 빌드 후 raspi3b 에뮬레이터에서 실행
+//!   qemu [args...]   QEMU용으로 빌드 후 raspi4b 에뮬레이터에서 실행
 //!   deploy <dir>     실기기용으로 빌드 후 SD 카드 boot 파티션(<dir>)에 복사
 
 use std::env;
@@ -12,7 +12,7 @@ use std::process::{Command, ExitCode};
 type Result<T> = std::result::Result<T, String>;
 
 const TARGET: &str = "aarch64-unknown-none-softfloat";
-const FIRMWARE_FILES: [&str; 3] = ["bootcode.bin", "start.elf", "fixup.dat"];
+const FIRMWARE_FILES: [&str; 3] = ["start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -78,7 +78,7 @@ fn qemu(extra_args: &[String]) -> Result<()> {
     run(Command::new(find_qemu())
         .args([
             "-M",
-            "raspi3b",
+            "raspi4b",
             "-serial",
             "stdio",
             "-display",

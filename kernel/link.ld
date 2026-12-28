@@ -1,5 +1,5 @@
 /*
- * Raspberry Pi 3 펌웨어는 kernel8.img를 물리 주소 0x80000에 그대로 올리고
+ * Raspberry Pi 4 펌웨어는 kernel8.img를 물리 주소 0x80000에 그대로 올리고
  * 그 시작 주소로 점프한다. 따라서 _start가 이미지의 맨 앞에 와야 한다.
  */
 ENTRY(_start)

@@ -1,5 +1,5 @@
 //! ARM Generic Timer. 시스템 카운터는 전원이 켜진 뒤 일정한 주파수로 증가한다.
-//! (Pi 3 실기기: 19.2MHz, QEMU: 62.5MHz — 하드코딩하지 말고 CNTFRQ_EL0를 읽는다.)
+//! (Pi 4 실기기: 54MHz, QEMU: 62.5MHz — 하드코딩하지 말고 CNTFRQ_EL0를 읽는다.)
 
 use core::arch::asm;
 use core::time::Duration;

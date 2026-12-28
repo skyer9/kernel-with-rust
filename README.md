@@ -1,14 +1,14 @@
 # kernel-with-rust
 
-**Raspberry Pi 3**에서 직접 동작하는 Rust 교육용 커널입니다.
+**Raspberry Pi 4 모델 B**에서 직접 동작하는 Rust 교육용 커널입니다.
 운영체제 없이(bare-metal) 전원이 켜진 직후의 CPU를 Rust로 다루면서, 커널이 하는 일을 처음부터 하나씩 만들어 봅니다.
 
 ## 기능
 
 | 버전 | 기능 | 상태 |
 |---|---|---|
-| **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (QEMU 검증, 실기기 미확인) |
-| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | 구현 완료 (QEMU 검증), 실기기 확인 전 ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| **v0.1** | 부팅 → 시리얼(UART) 출력 → 10초 카운트다운 → 시스템 종료 | 완료 (Pi 3용, QEMU 검증) |
+| **v0.2** | HDMI 모니터 출력 + USB 키보드 입력 + `shutdown` 명령을 받는 셸 | QEMU 검증 완료. **실기기의 USB-A 포트는 아직 지원하지 않음** ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 
 현재 코드를 실행하면 시리얼 터미널과 화면에 다음과 같이 출력되고, 명령을 입력할 수 있습니다.
 
@@ -34,7 +34,7 @@ type `help` for a list of commands
 bye!
 ```
 
-명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 모니터와 키보드만 있으면 시리얼 케이블 없이도 쓸 수 있습니다.
+명령은 USB 키보드와 시리얼 어느 쪽으로든 입력할 수 있습니다. 단, 키보드는 지금은 QEMU에서만 됩니다. Pi 4의 USB-A 포트에는 아직 없는 드라이버(PCIe, xHCI)가 필요해서, 실기기에서는 시리얼로 입력해야 합니다.
 키보드는 부팅할 때 꽂혀 있어야 합니다. 실행 중에 꽂은 키보드는 인식하지 않습니다.
 
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
@@ -57,7 +57,7 @@ winget install SoftwareFreedomConservancy.QEMU
 
 **하드웨어 (실기기에서 실행할 때)**
 
-- Raspberry Pi 3B 또는 3B+
+- Raspberry Pi 4 모델 B
 - microSD 카드 (FAT32로 포맷)
 - USB-TTL 시리얼 케이블 (3.3V): 파이 GPIO14(TX) → 케이블 RX, GPIO15(RX) → 케이블 TX, GND → GND
 - 시리얼 터미널 프로그램 (PuTTY 등): 115200 baud, 8N1
@@ -65,7 +65,7 @@ winget install SoftwareFreedomConservancy.QEMU
 ## 사용법
 
 ```powershell
-cargo xtask qemu        # QEMU(raspi3b)에서 빌드하고 실행. 현재 터미널로 입출력
+cargo xtask qemu        # QEMU(raspi4b)에서 빌드하고 실행. 현재 터미널로 입출력
 cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (키보드가 없으므로 입력은 터미널에)
 cargo xtask qemu -device usb-kbd -display gtk   # USB 키보드와 화면 연결. QEMU 창에서 바로 타이핑
 cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
@@ -78,7 +78,7 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
 ### 실기기용 SD 카드 만들기
 
 1. SD 카드를 FAT32로 포맷합니다.
-2. [raspberrypi/firmware/boot](https://github.com/raspberrypi/firmware/tree/master/boot)에서 `bootcode.bin`, `start.elf`, `fixup.dat`를 받아 SD 카드에 복사합니다.
+2. [raspberrypi/firmware/boot](https://github.com/raspberrypi/firmware/tree/master/boot)에서 `start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb`를 받아 SD 카드에 복사합니다.
 3. `cargo xtask deploy <SD카드 드라이브>`를 실행합니다. 펌웨어 파일이 빠져 있으면 경고가 나옵니다.
 4. 시리얼 케이블을 연결하고 터미널을 연 뒤 전원을 넣습니다.
 
@@ -86,7 +86,7 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
 
 ### 1. 부팅 ([kernel/src/arch/aarch64/boot.s](kernel/src/arch/aarch64/boot.s))
 
-1. 전원이 들어오면 ARM CPU가 아니라 **GPU(VideoCore)** 가 먼저 깨어납니다. GPU는 `bootcode.bin` → `start.elf` 순서로 펌웨어를 실행합니다.
+1. 전원이 들어오면 ARM CPU가 아니라 **GPU(VideoCore)** 가 먼저 깨어납니다. GPU는 보드의 EEPROM에 있는 부트로더를 실행하고, 부트로더가 SD 카드의 `start4.elf` 펌웨어를 실행합니다.
 2. 펌웨어가 [boot/config.txt](boot/config.txt)를 읽습니다. `arm_64bit=1`이므로 `kernel8.img`를 메모리 `0x80000`에 올리고 ARM 코어 4개를 깨웁니다.
 3. 코어들은 **EL2 권한에서, MMU와 캐시가 꺼진 상태로** `_start`부터 실행합니다.
 4. `_start`는 다음 순서로 Rust 코드가 돌 수 있는 환경을 만듭니다.
@@ -99,14 +99,14 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
 
 ### 2. 시리얼 출력 ([kernel/src/drivers/](kernel/src/drivers/))
 
-- **MMIO:** 주변장치는 특정 메모리 주소에 매핑되어 있습니다. BCM2837에서는 `0x3F00_0000`부터입니다. `read_volatile`/`write_volatile`로 그 주소를 읽고 쓰면 장치를 제어할 수 있습니다 (`mmio.rs`).
+- **MMIO:** 주변장치는 특정 메모리 주소에 매핑되어 있습니다. BCM2711에서는 `0xFE00_0000`부터입니다. `read_volatile`/`write_volatile`로 그 주소를 읽고 쓰면 장치를 제어할 수 있습니다 (`mmio.rs`).
 - **GPIO:** GPIO14/15 핀의 기능을 ALT0로 바꿔 PL011 UART에 연결합니다. 케이블이 없을 때 가짜 입력이 들어오지 않도록 풀업도 켭니다 (`gpio.rs`).
 - **PL011 UART:** 통신 속도(115200)와 데이터 형식(8N1)을 설정하고, 송신 FIFO가 비면 한 바이트씩 씁니다 (`uart_pl011.rs`).
 - **console:** `core::fmt::Write`를 구현해서 `println!` 매크로로 서식 있는 문자열을 출력합니다.
 
 ### 3. 시간 재기 ([kernel/src/arch/aarch64/timer.rs](kernel/src/arch/aarch64/timer.rs))
 
-ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가하는 카운터이고, `CNTFRQ_EL0`는 그 주파수입니다 (실기기 19.2MHz, QEMU 62.5MHz).
+ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가하는 카운터이고, `CNTFRQ_EL0`는 그 주파수입니다 (실기기 54MHz, QEMU 62.5MHz).
 `경과 시간 = 카운터 증가량 / 주파수`로 계산합니다. `uptime` 명령과 메일박스의 응답 제한 시간에 사용합니다.
 
 ### 4. 종료와 재부팅 ([kernel/src/bsp/raspberrypi/power.rs](kernel/src/bsp/raspberrypi/power.rs))
@@ -138,7 +138,16 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 
 ### 8. USB ([kernel/src/drivers/usb/](kernel/src/drivers/usb/))
 
-**컨트롤러 준비** ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs)): Pi 3의 USB는 DWC2라는 컨트롤러가 담당합니다. 부팅할 때 다음 순서로 준비합니다.
+Pi 4에는 USB 컨트롤러가 두 개 있습니다.
+
+| 컨트롤러 | 연결된 단자 | 지원 |
+|---|---|---|
+| **DWC2** (칩 내장) | USB-C (전원 단자) | 구현됨. QEMU의 `-device usb-kbd`는 여기에 연결됨 |
+| **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | 아직 없음 ([로드맵](docs/ROADMAP.md) 2.9~2.10) |
+
+아래는 DWC2에 대한 설명입니다. 장치 열거, 허브, 키보드의 개념은 xHCI에서도 같습니다.
+
+**컨트롤러 준비** ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs)): 부팅할 때 다음 순서로 준비합니다.
 
 1. 메일박스로 USB 전원을 켜고, 버전 레지스터를 읽어 DWC2가 맞는지 확인합니다.
 2. 코어를 리셋하고 **호스트 모드**로 바꿉니다. DWC2는 USB 장치 역할도 할 수 있는 컨트롤러이기 때문입니다.
@@ -149,9 +158,9 @@ GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼
 
 **장치 열거** ([device.rs](kernel/src/drivers/usb/device.rs)): 새 장치는 모두 주소 0으로 응답합니다. 그래서 하나씩 고유한 주소를 주고, 장치가 자신을 설명하는 데이터(디스크립터)를 읽어 제조사/제품 번호와 기능을 알아낸 뒤, 설정을 선택해 사용할 수 있게 합니다.
 
-**허브** ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs)): Pi 3B의 USB 포트는 모두 보드에 내장된 허브 뒤에 있습니다. 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
+**허브** ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs)): 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
 
-**분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 실기기의 내장 허브는 고속(480 Mbit/s)이지만 키보드는 대개 느립니다(1.5 또는 12 Mbit/s). 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
+**분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 고속(480 Mbit/s) 허브에 연결된 느린(1.5 또는 12 Mbit/s) 장치와는 직접 통신할 수 없습니다. 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
 
 **키보드** ([keyboard/](kernel/src/drivers/usb/keyboard/), [dwc2/poll.rs](kernel/src/drivers/usb/dwc2/poll.rs)): 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾸고, 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 키보드는 "지금 눌려 있는 키 목록"을 보내므로, 직전 목록과 비교해 새로 눌린 키만 문자로 바꿉니다. 누르고 있을 때의 반복 입력도 커널이 만듭니다. US 자판만 지원하고, Caps Lock은 동작하지만 표시등은 켜지지 않습니다.
 
@@ -186,15 +195,15 @@ kernel-with-rust/
 └─ docs/ROADMAP.md         v0.2 이후 계획
 ```
 
-**`arch`와 `bsp`를 나눈 이유:** CPU 아키텍처(AArch64)에만 의존하는 코드와 보드(Raspberry Pi 3)에만 의존하는 코드를 분리했습니다. 나중에 다른 보드를 지원할 때 `bsp`만 바꾸면 됩니다.
+**`arch`와 `bsp`를 나눈 이유:** CPU 아키텍처(AArch64)에만 의존하는 코드와 보드(Raspberry Pi 4)에만 의존하는 코드를 분리했습니다. 나중에 다른 보드를 지원할 때 `bsp`만 바꾸면 됩니다.
 
 ## 다음 단계
 
-v0.2의 기능은 모두 구현했고, 실제 Pi 3에서 확인하는 일이 남았습니다. 특히 분할 전송은 QEMU에서 실행되지 않으므로 실기기 확인이 꼭 필요합니다.
+Pi 4의 USB-A 포트에서 키보드를 쓰려면 PCIe와 xHCI 드라이버가 필요합니다. 그다음 실제 보드에서 확인하면 v0.2가 완성됩니다.
 v0.2의 단계별 내용과 이후 후보(인터럽트, MMU, 멀티코어)는 [docs/ROADMAP.md](docs/ROADMAP.md)에 있습니다.
 
 ## 참고 자료
 
 - [rust-embedded/rust-raspberrypi-OS-tutorials](https://github.com/rust-embedded/rust-raspberrypi-OS-tutorials)
-- BCM2837 ARM Peripherals 데이터시트 (BCM2835 문서와 대부분 같고, 주소만 `0x3F` 기준)
+- [BCM2711 ARM Peripherals 데이터시트](https://datasheets.raspberrypi.com/bcm2711/bcm2711-peripherals.pdf)
 - [Raspberry Pi config.txt 문서](https://www.raspberrypi.com/documentation/computers/config_txt.html)

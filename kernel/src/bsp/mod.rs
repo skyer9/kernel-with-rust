@@ -1,4 +1,4 @@
-//! 보드 지원 패키지(BSP): Raspberry Pi 3 고유의 주소와 기능.
+//! 보드 지원 패키지(BSP): Raspberry Pi 4 모델 B 고유의 주소와 기능.
 
 mod raspberrypi;
 
