@@ -3,6 +3,8 @@
 //! OTG 컨트롤러라서 호스트와 장치 역할을 모두 할 수 있다. 여기서는 호스트로만 쓴다.
 //! 포트는 하나(루트 포트)이고, Pi 3B 실기기에서는 여기에 보드 내장 허브가 연결되어 있다.
 
+mod channel;
+
 use super::Speed;
 use crate::arch::timer;
 use crate::bsp::memory_map::USB_BASE;
@@ -29,6 +31,10 @@ const PCGCTL: usize = USB_BASE + 0xe00;
 /// GSNPSID의 상위 비트. "OT" + 메이저 버전 2.
 const CORE_ID_MASK: u32 = 0xffff_f000;
 const CORE_ID_OTG2: u32 = 0x4f54_2000;
+
+/// BCM2837 전용: DMA로 쓴 데이터가 메모리에 도착할 때까지 기다린다.
+const GAHBCFG_WAIT_FOR_WRITES: u32 = 1 << 4;
+const GAHBCFG_DMA_ENABLE: u32 = 1 << 5;
 
 const GUSBCFG_PHY_16BIT: u32 = 1 << 3;
 const GUSBCFG_PHY_ULPI: u32 = 1 << 4;
@@ -124,6 +130,7 @@ impl Dwc2 {
         // PHY 클럭을 그대로 쓰고, 고속(high-speed) 장치도 허용한다.
         modify(HCFG, HCFG_CLOCK_SELECT_MASK | HCFG_FULL_LOW_SPEED_ONLY, 0);
         setup_fifos()?;
+        write(GAHBCFG, GAHBCFG_DMA_ENABLE | GAHBCFG_WAIT_FOR_WRITES);
 
         Ok(Self { core_id })
     }

@@ -6,7 +6,7 @@
 
 use super::mmio;
 use crate::arch::{cpu, timer};
-use crate::bsp::memory_map::MAILBOX_BASE;
+use crate::bsp::memory_map::{MAILBOX_BASE, bus_address, physical_address};
 use core::{fmt, time::Duration};
 
 // 메일박스 0은 GPU → ARM, 메일박스 1은 ARM → GPU 방향이다.
@@ -24,11 +24,6 @@ const CHANNEL_PROPERTY: u32 = 8;
 const REQUEST: u32 = 0;
 const RESPONSE_OK: u32 = 0x8000_0000;
 const TAG_RESPONSE: u32 = 1 << 31;
-
-/// GPU가 보는 RAM의 버스 주소. 0xC000_0000 영역은 GPU L2 캐시를 거치지 않는다.
-const BUS_ADDRESS_UNCACHED: u32 = 0xC000_0000;
-/// 버스 주소에서 이 비트만 남기면 ARM 물리 주소가 된다.
-const BUS_ADDRESS_MASK: u32 = 0x3FFF_FFFF;
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -140,11 +135,11 @@ pub fn allocate_framebuffer(width: u32, height: u32) -> Result<FramebufferInfo, 
     let response = request.send()?;
     let [width, height] = response.get(physical_size)?;
     let [depth] = response.get(depth)?;
-    let [bus_address, size] = response.get(buffer)?;
+    let [bus_base, size] = response.get(buffer)?;
     let [pitch] = response.get(pitch)?;
 
     // 이 값들로 메모리에 직접 쓰게 되므로 서로 맞는지 먼저 확인한다.
-    let base = bus_address & BUS_ADDRESS_MASK;
+    let base = physical_address(bus_base);
     let row_bytes = u64::from(width) * u64::from(BITS_PER_PIXEL / 8);
     let needed = u64::from(pitch) * u64::from(height);
     if base == 0
@@ -211,7 +206,7 @@ impl Message {
 
     fn send(mut self) -> Result<Response, Error> {
         let ptr = &raw mut self.buffer.0;
-        exchange(ptr as usize as u32)?;
+        exchange(bus_address(ptr as usize))?;
         // SAFETY: 살아 있는 지역 버퍼이다. GPU가 바꾼 값을 읽어야 하므로 volatile로 읽는다.
         let words = unsafe { ptr.read_volatile() };
         if words[1] != RESPONSE_OK {
@@ -235,9 +230,9 @@ impl Response {
     }
 }
 
-/// 버퍼 주소를 GPU에 넘기고 같은 주소가 돌아올 때까지 기다린다.
+/// 버퍼의 버스 주소를 GPU에 넘기고 같은 주소가 돌아올 때까지 기다린다.
 fn exchange(buffer_address: u32) -> Result<(), Error> {
-    let message = (buffer_address | BUS_ADDRESS_UNCACHED) | CHANNEL_PROPERTY;
+    let message = buffer_address | CHANNEL_PROPERTY;
 
     wait_while_set(MBOX1_STATUS, STATUS_FULL)?;
     // 버퍼 내용이 메모리에 모두 쓰인 뒤에 GPU를 깨워야 한다.
