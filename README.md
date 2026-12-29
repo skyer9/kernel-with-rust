@@ -64,6 +64,8 @@ bye!
 | v0.4 | [v0.4/kernel/src](v0.4/kernel/src/) | [GUIDE_0.4.md](GUIDE_0.4.md) |
 | v0.5 | [v0.5/kernel/src](v0.5/kernel/src/) | [GUIDE_0.5.md](GUIDE_0.5.md) |
 
+어셈블리 코드(`boot.s`, `exceptions.s`, `asm!`)를 읽는 방법은 [ASM.md](ASM.md)에 정리했습니다.
+
 ## 준비물
 
 **소프트웨어 (Windows)**
