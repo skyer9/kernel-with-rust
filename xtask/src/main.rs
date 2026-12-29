@@ -1,6 +1,6 @@
 //! 빌드 도우미. 사용법: `cargo xtask <command>`
 //!
-//!   build            실기기용 target/<버전>/kernel8.img 생성
+//!   build            실기기용 target/<버전>/kernel8.img 생성 (v0.7부터 QEMU용 sdcard.img도)
 //!   qemu [args...]   QEMU용으로 빌드 후 raspi4b 에뮬레이터에서 실행
 //!   deploy <dir>     실기기용으로 빌드 후 SD 카드 boot 파티션(<dir>)에 복사
 //!
@@ -9,6 +9,7 @@
 
 use std::env;
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -16,13 +17,13 @@ type Result<T> = std::result::Result<T, String>;
 
 const TARGET: &str = "aarch64-unknown-none-softfloat";
 /// 버전 폴더 밖에서 실행했을 때 쓸 커널.
-const LATEST_VERSION: &str = "v0.6";
+const LATEST_VERSION: &str = "v0.7";
 const FIRMWARE_FILES: [&str; 3] = ["start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("build") => build(false).map(|_| ()),
+        Some("build") => build(false).and_then(|_| sd_image()).map(|_| ()),
         Some("qemu") => qemu(&args[1..]),
         Some("deploy") => deploy(args.get(1)),
         _ => {
@@ -101,9 +102,109 @@ fn build(for_qemu: bool) -> Result<PathBuf> {
     Ok(img)
 }
 
+/// SD 카드에 넣을 파일 (카드 안의 경로, 원본). v0.7부터 있다.
+fn sd_files() -> Result<Vec<(String, PathBuf)>> {
+    let version_dir = project_root().join(version()?);
+    let extra_files = version_dir.join("sdcard");
+    if !extra_files.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files = files_in(&extra_files)?;
+    let programs = build_programs(&version_dir)?;
+    for (source, _) in files_in(&version_dir.join("user").join("src").join("bin"))? {
+        if let Some(name) = source.strip_suffix(".rs") {
+            files.push((format!("programs/{name}"), programs.join(name)));
+        }
+    }
+    Ok(files)
+}
+
+/// 폴더에 있는 파일의 이름과 경로.
+fn files_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let error = |e| format!("read {}: {e}", dir.display());
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        files.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.path(),
+        ));
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// 사용자 프로그램을 빌드하고, 결과가 있는 폴더를 돌려준다.
+fn build_programs(version_dir: &Path) -> Result<PathBuf> {
+    // 다른 버전의 프로그램과 이름이 같으므로 폴더를 나눈다.
+    let target_dir = project_root().join("target").join(version()?).join("user");
+    let mut cargo = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    run(cargo
+        .current_dir(version_dir.join("user"))
+        .args(["build", "--release", "--bins", "--target", TARGET])
+        .args(["--config", "profile.release.strip=true"])
+        .arg("--target-dir")
+        .arg(&target_dir))?;
+    Ok(target_dir.join(TARGET).join("release"))
+}
+
+/// QEMU에 연결할 SD 카드 이미지를 만든다. 카드를 쓰지 않는 버전이면 `None`.
+fn sd_image() -> Result<Option<PathBuf>> {
+    const SECTOR: usize = 512;
+    // QEMU의 SD 카드는 크기가 2의 거듭제곱이어야 하고, FAT32는 33MB 이상이어야 한다.
+    const IMAGE_SIZE: usize = 64 << 20;
+    const PARTITION_START: usize = 1 << 20;
+    const PARTITION_FAT32: u8 = 0x0c;
+
+    let files = sd_files()?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut image = vec![0; IMAGE_SIZE];
+    let (table, partition) = image.split_at_mut(PARTITION_START);
+    // 파티션 표의 첫 항목: 종류, 시작 섹터, 섹터 수. 끝에는 정해진 표시가 있다.
+    table[446 + 4] = PARTITION_FAT32;
+    table[446 + 8..446 + 12].copy_from_slice(&((PARTITION_START / SECTOR) as u32).to_le_bytes());
+    table[446 + 12..446 + 16].copy_from_slice(&((partition.len() / SECTOR) as u32).to_le_bytes());
+    table[510..512].copy_from_slice(&[0x55, 0xaa]);
+
+    let path = project_root()
+        .join("target")
+        .join(version()?)
+        .join("sdcard.img");
+    write_fat32(partition, &files).map_err(|e| format!("create SD card image: {e}"))?;
+    fs::write(&path, &image).map_err(|e| format!("write {}: {e}", path.display()))?;
+    println!("built {}", path.display());
+    Ok(Some(path))
+}
+
+fn write_fat32(partition: &mut [u8], files: &[(String, PathBuf)]) -> std::io::Result<()> {
+    let options = fatfs::FormatVolumeOptions::new().fat_type(fatfs::FatType::Fat32);
+    fatfs::format_volume(Cursor::new(&mut *partition), options)?;
+    let volume = fatfs::FileSystem::new(Cursor::new(partition), fatfs::FsOptions::new())?;
+    let root = volume.root_dir();
+    for (name, source) in files {
+        if let Some((directory, _)) = name.rsplit_once('/') {
+            root.create_dir(directory)?;
+        }
+        let mut file = root.create_file(name)?;
+        file.truncate()?;
+        file.write_all(&fs::read(source)?)?;
+    }
+    Ok(())
+}
+
 fn qemu(extra_args: &[String]) -> Result<()> {
     let img = build(true)?;
-    run(Command::new(find_qemu())
+    let mut qemu = Command::new(find_qemu());
+    // 다른 카드 이미지를 직접 지정했으면 그것을 쓴다.
+    if !extra_args.iter().any(|arg| arg.contains("if=sd"))
+        && let Some(card) = sd_image()?
+    {
+        qemu.arg("-drive")
+            .arg(format!("if=sd,format=raw,file={}", card.display()));
+    }
+    run(qemu
         .args([
             "-M",
             "raspi4b",
@@ -134,6 +235,14 @@ fn deploy(dest: Option<&String>) -> Result<()> {
             .join("config.txt"),
         &dest.join("config.txt"),
     )?;
+
+    for (name, source) in sd_files()? {
+        let target = dest.join(&name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        copy(&source, &target)?;
+    }
 
     let missing: Vec<_> = FIRMWARE_FILES
         .iter()

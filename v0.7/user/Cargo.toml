@@ -1,0 +1,36 @@
+[package]
+name = "user-v0-7"
+version = "0.7.0-dev"
+edition = "2024"
+
+# src/bin의 파일 하나가 프로그램 하나이다.
+[lib]
+name = "user"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "hello"
+test = false
+bench = false
+
+[[bin]]
+name = "counter"
+test = false
+bench = false
+
+[[bin]]
+name = "spin"
+test = false
+bench = false
+
+[[bin]]
+name = "crash"
+test = false
+bench = false
+
+[[bin]]
+name = "guess"
+test = false
+bench = false

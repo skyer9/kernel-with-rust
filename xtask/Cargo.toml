@@ -3,3 +3,7 @@ name = "xtask"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[dependencies]
+# QEMU에 연결할 SD 카드 이미지를 만든다.
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
