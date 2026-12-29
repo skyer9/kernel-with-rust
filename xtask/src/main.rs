@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const TARGET: &str = "aarch64-unknown-none-softfloat";
 /// 버전 폴더 밖에서 실행했을 때 쓸 커널.
-const LATEST_VERSION: &str = "v0.7";
+const LATEST_VERSION: &str = "v0.8";
 const FIRMWARE_FILES: [&str; 3] = ["start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"];
 
 fn main() -> ExitCode {
@@ -123,12 +123,17 @@ fn sd_files() -> Result<Vec<(String, PathBuf)>> {
 fn files_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     let error = |e| format!("read {}: {e}", dir.display());
     let mut files = Vec::new();
+    // 폴더 안의 폴더도 본다. 이름은 "폴더/파일"이 된다.
     for entry in fs::read_dir(dir).map_err(error)? {
         let entry = entry.map_err(error)?;
-        files.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            entry.path(),
-        ));
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.path().is_dir() {
+            for (file, path) in files_in(&entry.path())? {
+                files.push((format!("{name}/{file}"), path));
+            }
+        } else {
+            files.push((name, entry.path()));
+        }
     }
     files.sort();
     Ok(files)
