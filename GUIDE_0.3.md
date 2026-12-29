@@ -18,9 +18,10 @@ v0.3은 v0.2의 셸에 세 가지를 더한 커널입니다.
 
 ## 1. 실행하기
 
-v0.3의 코드는 [v0.3](v0.3/) 폴더에 있습니다. 명령은 프로젝트의 최상위 폴더나 `v0.3` 폴더에서 실행합니다.
+v0.3의 코드는 [v0.3](v0.3/) 폴더에 있습니다. **이 문서의 명령은 `v0.3` 폴더에서 실행합니다.**
 
 ```powershell
+cd v0.3
 cargo xtask qemu        # 터미널로 입출력
 cargo xtask qemu -device qemu-xhci,id=x,bus=pcie.1 -device usb-kbd,bus=x.0 -display gtk   # 화면과 USB 키보드
 ```

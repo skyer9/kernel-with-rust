@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const TARGET: &str = "aarch64-unknown-none-softfloat";
 /// 버전 폴더 밖에서 실행했을 때 쓸 커널.
-const LATEST_VERSION: &str = "v0.3";
+const LATEST_VERSION: &str = "v0.4";
 const FIRMWARE_FILES: [&str; 3] = ["start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"];
 
 fn main() -> ExitCode {

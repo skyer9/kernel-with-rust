@@ -1,0 +1,15 @@
+[package]
+name = "kernel-v0-4"
+version = "0.4.0-dev"
+edition = "2024"
+
+[features]
+default = []
+# QEMU에서 실행할 때: 종료를 semihosting으로 처리해 QEMU 프로세스를 끝낸다.
+qemu = []
+
+[[bin]]
+name = "kernel-v0-4"
+path = "src/main.rs"
+test = false
+bench = false
