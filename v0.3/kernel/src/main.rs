@@ -1,0 +1,125 @@
+//! kernel-with-rust
+//!
+//! 부팅 → 예외 벡터, UART, 화면 초기화 → 보드 정보 출력 → 타이머 인터럽트 → 셸.
+//!
+//! 실행 흐름: 펌웨어 → `_start` (boot.s) → `_start_rust` (boot.rs) → `kernel_main` → `shell::run`
+
+#![no_std]
+#![no_main]
+
+#[macro_use]
+mod console;
+mod arch;
+mod bsp;
+mod drivers;
+mod interrupts;
+mod panic;
+mod shell;
+
+use arch::{cpu, exceptions, timer};
+use drivers::usb::{bus::Bus, dwc2::Dwc2, host::Host, keyboard::Keyboard, xhci::Xhci};
+use drivers::{mailbox, pcie, uart_pl011::Pl011};
+
+fn kernel_main() -> ! {
+    Pl011::init();
+    // 예외 메시지를 출력하려면 UART가 필요하므로 바로 다음에 등록한다.
+    exceptions::init();
+    // 화면이 없어도 UART만으로 계속 진행한다.
+    if let Err(e) = console::init_screen() {
+        println!("screen unavailable: {e}");
+    }
+
+    println!();
+    println!("kernel-with-rust v{}", env!("CARGO_PKG_VERSION"));
+    println!("  exception level : EL{}", cpu::current_el());
+    println!("  timer frequency : {} Hz", timer::frequency());
+    print_board_info();
+    let keyboard = init_usb();
+    init_interrupts();
+    println!();
+
+    shell::run(keyboard)
+}
+
+/// 인터럽트가 오지 않아도 셸은 쓸 수 있으므로 계속 진행한다.
+fn init_interrupts() {
+    if interrupts::init() {
+        println!("  timer interrupt : {} Hz", interrupts::TICKS_PER_SECOND);
+    } else {
+        println!("  timer interrupt : error: not received");
+    }
+}
+
+/// 메일박스로 펌웨어에 물어본 보드 정보를 출력한다.
+fn print_board_info() {
+    match mailbox::board_revision() {
+        Ok(revision) => println!("  board revision  : {revision:#x}"),
+        Err(e) => println!("  board revision  : error: {e}"),
+    }
+    match mailbox::arm_memory() {
+        Ok(memory) => println!(
+            "  ARM memory      : {} MiB at {:#x}",
+            memory.size / (1024 * 1024),
+            memory.base
+        ),
+        Err(e) => println!("  ARM memory      : error: {e}"),
+    }
+}
+
+/// USB 키보드를 찾는다. USB-A 단자(xHCI)를 먼저 보고, 없으면 USB-C 단자(DWC2)를 본다.
+/// 실패해도 UART 셸은 쓸 수 있으므로 계속 진행한다.
+fn init_usb() -> Option<Keyboard> {
+    find_keyboard(init_xhci()).or_else(|| find_keyboard(init_dwc2()))
+}
+
+/// 컨트롤러에 연결된 장치를 모두 찾은 뒤, 키보드가 있으면 돌려준다.
+fn find_keyboard(host: Option<Host>) -> Option<Keyboard> {
+    let mut bus = Bus::new(host?);
+    bus.scan();
+    bus.into_keyboard()
+}
+
+/// PCIe를 켜고, 거기에 연결된 xHCI 컨트롤러를 초기화한다.
+fn init_xhci() -> Option<Host> {
+    let device = match pcie::init() {
+        Ok(Some(device)) => device,
+        Ok(None) => {
+            println!("  PCIe device     : none");
+            return None;
+        }
+        Err(e) => {
+            println!("  PCIe device     : error: {e}");
+            return None;
+        }
+    };
+    println!(
+        "  PCIe device     : {:04x}:{:04x}, class {:06x}",
+        device.vendor, device.product, device.class
+    );
+    match Xhci::new(&device)? {
+        Ok(usb) => {
+            let (major, minor) = usb.version();
+            let ports = usb.port_count();
+            println!("  USB controller  : xHCI {major:x}.{minor:02x}, {ports} ports");
+            Some(Host::Xhci(usb))
+        }
+        Err(e) => {
+            println!("  USB controller  : error: {e}");
+            None
+        }
+    }
+}
+
+fn init_dwc2() -> Option<Host> {
+    match Dwc2::new() {
+        Ok(usb) => {
+            let (major, minor, revision) = usb.version();
+            println!("  USB controller  : DWC2 {major:x}.{minor:02x}{revision:x}");
+            Some(Host::Dwc2(usb))
+        }
+        Err(e) => {
+            println!("  USB controller  : error: {e}");
+            None
+        }
+    }
+}

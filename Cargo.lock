@@ -11,5 +11,9 @@ name = "kernel-v0-2"
 version = "0.2.0-dev"
 
 [[package]]
+name = "kernel-v0-3"
+version = "0.3.0-dev"
+
+[[package]]
 name = "xtask"
 version = "0.1.0"

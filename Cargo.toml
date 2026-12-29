@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["v0.1/kernel", "v0.2/kernel", "xtask"]
+members = ["v0.1/kernel", "v0.2/kernel", "v0.3/kernel", "xtask"]
 # `cargo build`를 그냥 실행하면 호스트용 xtask만 빌드된다.
 # 커널은 반드시 `cargo xtask build`로 빌드한다 (타깃 지정이 필요하므로).
 default-members = ["xtask"]
