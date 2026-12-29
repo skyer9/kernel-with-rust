@@ -1,6 +1,6 @@
 [package]
-name = "kernel"
-version = "0.2.0-dev"
+name = "kernel-v0-1"
+version = "0.1.0"
 edition = "2024"
 
 [features]
@@ -9,7 +9,7 @@ default = []
 qemu = []
 
 [[bin]]
-name = "kernel"
+name = "kernel-v0-1"
 path = "src/main.rs"
 test = false
 bench = false

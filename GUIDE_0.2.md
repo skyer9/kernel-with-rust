@@ -15,6 +15,8 @@ v0.2는 화면에 글자를 출력하고, USB 키보드로 명령을 입력받�
 
 ## 1. QEMU에서 실행하기
 
+v0.2의 코드는 [v0.2](v0.2/) 폴더에 있습니다. 이 문서의 명령은 프로젝트의 최상위 폴더나 `v0.2` 폴더에서 실행합니다. (`v0.1` 폴더에서 실행하면 v0.1이 빌드됩니다.)
+
 준비물(Rust, QEMU)은 [v0.1 가이드](GUIDE_0.1.md#1-qemu에서-실행하기)와 같습니다.
 
 ### 실행
@@ -210,7 +212,7 @@ v0.2는 **화면을 켜고, USB 키보드를 찾고, 명령을 기다리는** �
 - **Pi 3과 다른 점:** Pi 3은 ②의 부트로더가 SD 카드의 `bootcode.bin`이었고, 그것이 `start.elf`를 불러왔습니다.
 - **QEMU는 ①~③을 건너뜁니다.** 커널을 직접 `0x80000`에 올리므로 펌웨어 파일이 필요 없습니다.
 
-③에서 올릴 파일과 주소는 [config.txt](boot/config.txt)의 `kernel`과 `kernel_address`가 정합니다. 링커 스크립트 [link.ld](kernel/link.ld)는 `_start`를 이미지의 맨 앞에 두어, 첫 명령이 정확히 `0x80000`에 오게 합니다. ④의 [boot.s](kernel/src/arch/aarch64/boot.s)는 코어 0만 남기고, 전역 변수 영역(`.bss`)을 0으로 채우고, 스택을 정한 뒤 Rust로 넘어갑니다.
+③에서 올릴 파일과 주소는 [config.txt](v0.2/boot/config.txt)의 `kernel`과 `kernel_address`가 정합니다. 링커 스크립트 [link.ld](v0.2/kernel/link.ld)는 `_start`를 이미지의 맨 앞에 두어, 첫 명령이 정확히 `0x80000`에 오게 합니다. ④의 [boot.s](v0.2/kernel/src/arch/aarch64/boot.s)는 코어 0만 남기고, 전역 변수 영역(`.bss`)을 0으로 채우고, 스택을 정한 뒤 Rust로 넘어갑니다.
 
 ### 전체 흐름
 
@@ -229,7 +231,7 @@ _start → _start_rust → kernel_main
 
 화면이나 USB가 실패해도 오류만 출력하고 계속 진행합니다. 마지막까지 시리얼로는 쓸 수 있게 하기 위해서입니다.
 
-### 3.1 메일박스 ([mailbox.rs](kernel/src/drivers/mailbox.rs))
+### 3.1 메일박스 ([mailbox.rs](v0.2/kernel/src/drivers/mailbox.rs))
 
 라즈베리파이에서는 화면과 전원을 GPU 펌웨어가 관리합니다. ARM은 메일박스라는 통로로 요청을 보냅니다.
 
@@ -242,11 +244,11 @@ _start → _start_rust → kernel_main
 - **정렬:** 주소의 하위 4비트를 채널 번호로 쓰므로, 버퍼는 16바이트로 정렬해야 합니다.
 - **버스 주소:** GPU는 메모리를 다른 주소로 봅니다. 그래서 ARM 주소에 `0xC000_0000`을 더해 넘깁니다. 뒤에 나오는 USB 컨트롤러도 마찬가지입니다.
 
-### 3.2 화면에 글자 그리기 ([framebuffer.rs](kernel/src/drivers/framebuffer.rs), [screen.rs](kernel/src/console/screen.rs))
+### 3.2 화면에 글자 그리기 ([framebuffer.rs](v0.2/kernel/src/drivers/framebuffer.rs), [screen.rs](v0.2/kernel/src/console/screen.rs))
 
 **프레임버퍼**는 화면의 점 하나하나가 4바이트에 대응하는 메모리입니다. `0x00RRGGBB` 값을 쓰면 그 점의 색이 바뀝니다. (x, y) 위치의 주소는 `시작 주소 + y × 한 줄의 바이트 수 + x × 4`입니다.
 
-**글자**는 8×8 비트맵 폰트([font.rs](kernel/src/console/font.rs))로 그립니다. 비트가 1인 자리에만 점을 찍습니다. 세로로 2배 늘려 8×16으로 그리므로 화면에 128칸 × 48줄이 들어갑니다.
+**글자**는 8×8 비트맵 폰트([font.rs](v0.2/kernel/src/console/font.rs))로 그립니다. 비트가 1인 자리에만 점을 찍습니다. 세로로 2배 늘려 8×16으로 그리므로 화면에 128칸 × 48줄이 들어갑니다.
 
 ```
 'A'의 비트맵     ..##....   0x0C   (최하위 비트가 왼쪽)
@@ -263,7 +265,7 @@ _start → _start_rust → kernel_main
 
 `println!`은 시리얼에 먼저, 그다음 화면에 출력합니다. 화면 쪽에서 문제가 생겨도 시리얼에는 기록이 남습니다.
 
-### 3.3 USB 컨트롤러 켜기 ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs))
+### 3.3 USB 컨트롤러 켜기 ([dwc2/mod.rs](v0.2/kernel/src/drivers/usb/dwc2/mod.rs))
 
 Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 
@@ -272,7 +274,7 @@ ARM ─┬─ DWC2 컨트롤러 ── 루트 포트 ── USB-C 단자 (전원
      └─ PCIe ── VL805 (xHCI 컨트롤러) ── USB-A 단자 4개
 ```
 
-xHCI에서 먼저 키보드를 찾고, 없으면 DWC2를 확인합니다. 두 컨트롤러는 다루는 방법이 전혀 다르지만, [host.rs](kernel/src/drivers/usb/host.rs)가 차이를 가려서 3.5, 3.6, 3.8의 코드는 함께 씁니다.
+xHCI에서 먼저 키보드를 찾고, 없으면 DWC2를 확인합니다. 두 컨트롤러는 다루는 방법이 전혀 다르지만, [host.rs](v0.2/kernel/src/drivers/usb/host.rs)가 차이를 가려서 3.5, 3.6, 3.8의 코드는 함께 씁니다.
 
 USB의 원리는 DWC2 쪽이 더 잘 보입니다. 커널이 패킷 하나하나를 직접 다루기 때문입니다. 그래서 DWC2로 먼저 설명하고, xHCI는 [3.10](#310-xhci-pi-4의-usb-a-단자-xhci)에서 다룹니다.
 
@@ -286,7 +288,7 @@ USB에는 세 가지 속도가 있습니다. 이 구분이 3.7에서 중요해�
 | full-speed | 12 Mbit/s | 키보드, 오디오 |
 | high-speed | 480 Mbit/s | 저장장치, USB 2.0 허브 |
 
-### 3.4 장치와 대화하기 ([channel.rs](kernel/src/drivers/usb/dwc2/channel.rs))
+### 3.4 장치와 대화하기 ([channel.rs](v0.2/kernel/src/drivers/usb/dwc2/channel.rs))
 
 모든 USB 장치는 **컨트롤 전송**에 답합니다. 세 단계로 이루어집니다.
 
@@ -298,7 +300,7 @@ USB에는 세 가지 속도가 있습니다. 이 구분이 3.7에서 중요해�
 
 DMA 버퍼는 스택이 아닌 고정된 자리에 둡니다. 채널이 늦게 멈춰 하드웨어가 뒤늦게 값을 쓰더라도 다른 데이터가 망가지지 않게 하기 위해서입니다.
 
-### 3.5 장치 열거 ([device.rs](kernel/src/drivers/usb/device.rs), [protocol.rs](kernel/src/drivers/usb/protocol.rs))
+### 3.5 장치 열거 ([device.rs](v0.2/kernel/src/drivers/usb/device.rs), [protocol.rs](v0.2/kernel/src/drivers/usb/protocol.rs))
 
 새로 연결된 장치는 모두 **주소 0**으로 답합니다. 그래서 한 번에 하나씩만 리셋하고 바로 고유한 주소를 줍니다.
 
@@ -310,7 +312,7 @@ DMA 버퍼는 스택이 아닌 고정된 자리에 둡니다. 채널이 늦게 �
 
 디스크립터는 외부에서 온 데이터이므로 길이와 종류를 확인한 뒤에만 사용합니다.
 
-### 3.6 허브 따라가기 ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs))
+### 3.6 허브 따라가기 ([hub.rs](v0.2/kernel/src/drivers/usb/hub.rs), [bus.rs](v0.2/kernel/src/drivers/usb/bus.rs))
 
 허브도 USB 장치입니다. 컨트롤 전송으로 각 포트의 전원을 켜고, 연결 여부를 묻고, 리셋합니다. 리셋된 장치는 주소 0으로 답하므로 3.5의 과정으로 열거합니다.
 
@@ -318,7 +320,7 @@ DMA 버퍼는 스택이 아닌 고정된 자리에 둡니다. 채널이 늦게 �
 
 한 포트가 실패하면 두 번째 시도를 하고, 그래도 안 되면 **그 포트를 끕니다**. 주소 0에 남은 장치가 다음 장치의 열거를 방해하지 않게 하기 위해서입니다.
 
-### 3.7 분할 전송 ([split.rs](kernel/src/drivers/usb/dwc2/split.rs), [poll.rs](kernel/src/drivers/usb/dwc2/poll.rs))
+### 3.7 분할 전송 ([split.rs](v0.2/kernel/src/drivers/usb/dwc2/split.rs), [poll.rs](v0.2/kernel/src/drivers/usb/dwc2/poll.rs))
 
 고속 허브 뒤에 있는 느린 장치와는 직접 대화할 수 없습니다. 허브에 심부름을 시킵니다.
 
@@ -335,7 +337,7 @@ DMA 버퍼는 스택이 아닌 고정된 자리에 둡니다. 채널이 늦게 �
 
 QEMU의 허브는 full-speed라서 이 코드가 실행되지 않으며, 실기기에서도 확인하지 못했습니다. xHCI는 분할 전송을 하드웨어가 대신 처리합니다.
 
-### 3.8 키 입력을 문자로 ([keyboard/](kernel/src/drivers/usb/keyboard/mod.rs))
+### 3.8 키 입력을 문자로 ([keyboard/](v0.2/kernel/src/drivers/usb/keyboard/mod.rs))
 
 USB 키보드는 먼저 신호를 보내지 못합니다. 커널이 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 있으면 8바이트가 옵니다.
 
@@ -344,21 +346,21 @@ USB 키보드는 먼저 신호를 보내지 못합니다. 커널이 10ms 이하�
    0x02        0x00    0x04    0    0    0    0    0      → Shift + A
 ```
 
-이것은 "A가 눌렸다"는 사건이 아니라 **지금 눌려 있는 키의 목록**입니다. 그래서 [keymap.rs](kernel/src/drivers/usb/keyboard/keymap.rs)는 직전 목록과 비교해 새로 나타난 키만 문자로 바꿉니다. 키를 누르고 있을 때의 반복 입력(0.5초 뒤부터 40ms 간격)도 커널이 만듭니다.
+이것은 "A가 눌렸다"는 사건이 아니라 **지금 눌려 있는 키의 목록**입니다. 그래서 [keymap.rs](v0.2/kernel/src/drivers/usb/keyboard/keymap.rs)는 직전 목록과 비교해 새로 나타난 키만 문자로 바꿉니다. 키를 누르고 있을 때의 반복 입력(0.5초 뒤부터 40ms 간격)도 커널이 만듭니다.
 
-### 3.9 셸 ([shell/](kernel/src/shell/mod.rs))
+### 3.9 셸 ([shell/](v0.2/kernel/src/shell/mod.rs))
 
-- **[input.rs](kernel/src/shell/input.rs):** 시리얼과 키보드가 같은 `InputDevice` trait을 구현합니다. 셸은 두 장치를 번갈아 확인하므로 어디서 온 글자인지 신경 쓰지 않습니다. 사용자를 기다리는 동안 CPU는 `read_byte()`의 반복문에 머뭅니다.
-- **[line_editor.rs](kernel/src/shell/line_editor.rs):** 글자를 버퍼에 모으고 화면에 되돌려 보여 줍니다(echo). Enter를 누르면 한 줄이 완성됩니다.
-- **[mod.rs](kernel/src/shell/mod.rs):** 명령 표 `COMMANDS`에서 이름이 같은 항목을 찾아 함수를 호출합니다.
+- **[input.rs](v0.2/kernel/src/shell/input.rs):** 시리얼과 키보드가 같은 `InputDevice` trait을 구현합니다. 셸은 두 장치를 번갈아 확인하므로 어디서 온 글자인지 신경 쓰지 않습니다. 사용자를 기다리는 동안 CPU는 `read_byte()`의 반복문에 머뭅니다.
+- **[line_editor.rs](v0.2/kernel/src/shell/line_editor.rs):** 글자를 버퍼에 모으고 화면에 되돌려 보여 줍니다(echo). Enter를 누르면 한 줄이 완성됩니다.
+- **[mod.rs](v0.2/kernel/src/shell/mod.rs):** 명령 표 `COMMANDS`에서 이름이 같은 항목을 찾아 함수를 호출합니다.
 
 `shutdown`의 종료 방법은 [v0.1 가이드 3.6](GUIDE_0.1.md#36-종료-powerrs)과 같습니다. `reboot`은 "멈춰라" 표시 없이 리셋만 하는 것입니다.
 
-### 3.10 xHCI: Pi 4의 USB-A 단자 ([xhci/](kernel/src/drivers/usb/xhci/mod.rs))
+### 3.10 xHCI: Pi 4의 USB-A 단자 ([xhci/](v0.2/kernel/src/drivers/usb/xhci/mod.rs))
 
-**먼저 PCIe를 켭니다** ([pcie.rs](kernel/src/drivers/pcie.rs)). xHCI 컨트롤러(VL805)는 별도의 칩이고 PCIe로 연결되어 있습니다. 연결을 확인하고 주소 창을 열면 VL805의 레지스터가 `0x6_0000_0000`에 나타납니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
+**먼저 PCIe를 켭니다** ([pcie.rs](v0.2/kernel/src/drivers/pcie.rs)). xHCI 컨트롤러(VL805)는 별도의 칩이고 PCIe로 연결되어 있습니다. 연결을 확인하고 주소 창을 열면 VL805의 레지스터가 `0x6_0000_0000`에 나타납니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
 
-**일을 시키는 방법이 다릅니다.** DWC2는 레지스터에 전송을 하나씩 적지만, xHCI는 메모리에 있는 순환 목록인 **링**으로 대화합니다 ([ring.rs](kernel/src/drivers/usb/xhci/ring.rs)).
+**일을 시키는 방법이 다릅니다.** DWC2는 레지스터에 전송을 하나씩 적지만, xHCI는 메모리에 있는 순환 목록인 **링**으로 대화합니다 ([ring.rs](v0.2/kernel/src/drivers/usb/xhci/ring.rs)).
 
 ```
 커널 ── 명령 링 ──────→ 컨트롤러     "새 장치에 주소를 줘"
@@ -372,27 +374,27 @@ USB 키보드는 먼저 신호를 보내지 못합니다. 커널이 10ms 이하�
 
 새 항목인지는 항목마다 있는 **사이클 비트**로 압니다. 쓰는 쪽은 링을 한 바퀴 돌 때마다 이 비트의 값을 뒤집습니다. 그래서 읽는 쪽은 기대한 값이면 새 항목, 아니면 지난 바퀴의 항목이라고 판단합니다.
 
-**컨트롤러가 더 많은 일을 합니다.** 주소 배정, 재시도, 분할 전송, 키보드를 확인하는 시점을 컨트롤러가 맡습니다. 대신 커널은 장치의 속도와 위치, 거쳐 온 허브를 **컨텍스트**라는 구조체로 알려 줍니다 ([context.rs](kernel/src/drivers/usb/xhci/context.rs)).
+**컨트롤러가 더 많은 일을 합니다.** 주소 배정, 재시도, 분할 전송, 키보드를 확인하는 시점을 컨트롤러가 맡습니다. 대신 커널은 장치의 속도와 위치, 거쳐 온 허브를 **컨텍스트**라는 구조체로 알려 줍니다 ([context.rs](v0.2/kernel/src/drivers/usb/xhci/context.rs)).
 
-**오류가 나면 엔드포인트가 멈춥니다.** 그대로 두면 다음 전송도 진행되지 않습니다. 그래서 `recover_endpoint()`가 엔드포인트를 리셋하고, 실패한 항목 다음부터 읽게 합니다 ([transfer.rs](kernel/src/drivers/usb/xhci/transfer.rs)).
+**오류가 나면 엔드포인트가 멈춥니다.** 그대로 두면 다음 전송도 진행되지 않습니다. 그래서 `recover_endpoint()`가 엔드포인트를 리셋하고, 실패한 항목 다음부터 읽게 합니다 ([transfer.rs](v0.2/kernel/src/drivers/usb/xhci/transfer.rs)).
 
 ### 3.11 코드 읽는 순서
 
-1. [main.rs](kernel/src/main.rs): 전체 순서
-2. [shell/mod.rs](kernel/src/shell/mod.rs) → [line_editor.rs](kernel/src/shell/line_editor.rs): 하드웨어와 무관해서 읽기 쉬움
-3. [mailbox.rs](kernel/src/drivers/mailbox.rs) → [framebuffer.rs](kernel/src/drivers/framebuffer.rs) → [screen.rs](kernel/src/console/screen.rs): 화면
-4. [usb/mod.rs](kernel/src/drivers/usb/mod.rs) → [protocol.rs](kernel/src/drivers/usb/protocol.rs) → [device.rs](kernel/src/drivers/usb/device.rs): USB의 개념
-5. [bus.rs](kernel/src/drivers/usb/bus.rs) → [hub.rs](kernel/src/drivers/usb/hub.rs) → [keyboard/](kernel/src/drivers/usb/keyboard/mod.rs): 장치 찾기와 입력
-6. [dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs) → [channel.rs](kernel/src/drivers/usb/dwc2/channel.rs) → [split.rs](kernel/src/drivers/usb/dwc2/split.rs) → [poll.rs](kernel/src/drivers/usb/dwc2/poll.rs): 패킷 단위의 하드웨어 제어
-7. [pcie.rs](kernel/src/drivers/pcie.rs) → [xhci/ring.rs](kernel/src/drivers/usb/xhci/ring.rs) → [transfer.rs](kernel/src/drivers/usb/xhci/transfer.rs) → [context.rs](kernel/src/drivers/usb/xhci/context.rs): Pi 4의 USB-A 단자
+1. [main.rs](v0.2/kernel/src/main.rs): 전체 순서
+2. [shell/mod.rs](v0.2/kernel/src/shell/mod.rs) → [line_editor.rs](v0.2/kernel/src/shell/line_editor.rs): 하드웨어와 무관해서 읽기 쉬움
+3. [mailbox.rs](v0.2/kernel/src/drivers/mailbox.rs) → [framebuffer.rs](v0.2/kernel/src/drivers/framebuffer.rs) → [screen.rs](v0.2/kernel/src/console/screen.rs): 화면
+4. [usb/mod.rs](v0.2/kernel/src/drivers/usb/mod.rs) → [protocol.rs](v0.2/kernel/src/drivers/usb/protocol.rs) → [device.rs](v0.2/kernel/src/drivers/usb/device.rs): USB의 개념
+5. [bus.rs](v0.2/kernel/src/drivers/usb/bus.rs) → [hub.rs](v0.2/kernel/src/drivers/usb/hub.rs) → [keyboard/](v0.2/kernel/src/drivers/usb/keyboard/mod.rs): 장치 찾기와 입력
+6. [dwc2/mod.rs](v0.2/kernel/src/drivers/usb/dwc2/mod.rs) → [channel.rs](v0.2/kernel/src/drivers/usb/dwc2/channel.rs) → [split.rs](v0.2/kernel/src/drivers/usb/dwc2/split.rs) → [poll.rs](v0.2/kernel/src/drivers/usb/dwc2/poll.rs): 패킷 단위의 하드웨어 제어
+7. [pcie.rs](v0.2/kernel/src/drivers/pcie.rs) → [xhci/ring.rs](v0.2/kernel/src/drivers/usb/xhci/ring.rs) → [transfer.rs](v0.2/kernel/src/drivers/usb/xhci/transfer.rs) → [context.rs](v0.2/kernel/src/drivers/usb/xhci/context.rs): Pi 4의 USB-A 단자
 
 ---
 
 ## 직접 바꿔 보기
 
-**1. 글자색 바꾸기.** [screen.rs](kernel/src/console/screen.rs)의 `FOREGROUND`를 `Color(0x0000_FF00)`으로 바꾸면 초록색이 됩니다.
+**1. 글자색 바꾸기.** [screen.rs](v0.2/kernel/src/console/screen.rs)의 `FOREGROUND`를 `Color(0x0000_FF00)`으로 바꾸면 초록색이 됩니다.
 
-**2. 명령 추가하기.** [shell/mod.rs](kernel/src/shell/mod.rs)에 함수를 추가합니다.
+**2. 명령 추가하기.** [shell/mod.rs](v0.2/kernel/src/shell/mod.rs)에 함수를 추가합니다.
 
 ```rust
 fn hello(_: &mut Shell) {
@@ -410,4 +412,4 @@ fn hello(_: &mut Shell) {
     },
 ```
 
-**3. 반복 입력 속도 바꾸기.** [keymap.rs](kernel/src/drivers/usb/keyboard/keymap.rs)의 `REPEAT_DELAY`와 `REPEAT_INTERVAL`을 바꾸고, 키를 누른 채로 차이를 확인합니다.
+**3. 반복 입력 속도 바꾸기.** [keymap.rs](v0.2/kernel/src/drivers/usb/keyboard/keymap.rs)의 `REPEAT_DELAY`와 `REPEAT_INTERVAL`을 바꾸고, 키를 누른 채로 차이를 확인합니다.

@@ -1,8 +1,11 @@
 //! 빌드 도우미. 사용법: `cargo xtask <command>`
 //!
-//!   build            실기기용 target/kernel8.img 생성
+//!   build            실기기용 target/<버전>/kernel8.img 생성
 //!   qemu [args...]   QEMU용으로 빌드 후 raspi4b 에뮬레이터에서 실행
 //!   deploy <dir>     실기기용으로 빌드 후 SD 카드 boot 파티션(<dir>)에 복사
+//!
+//! 어느 버전의 커널을 쓸지는 명령을 실행한 폴더로 정한다. `v0.1` 폴더 안이면 v0.1,
+//! 버전 폴더 밖이면 `LATEST_VERSION`이다.
 
 use std::env;
 use std::fs;
@@ -12,6 +15,8 @@ use std::process::{Command, ExitCode};
 type Result<T> = std::result::Result<T, String>;
 
 const TARGET: &str = "aarch64-unknown-none-softfloat";
+/// 버전 폴더 밖에서 실행했을 때 쓸 커널.
+const LATEST_VERSION: &str = "v0.2";
 const FIRMWARE_FILES: [&str; 3] = ["start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"];
 
 fn main() -> ExitCode {
@@ -41,14 +46,35 @@ fn project_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// 현재 폴더가 속한 버전 폴더의 이름(예: "v0.1").
+fn version() -> Result<String> {
+    let canonical = |p: PathBuf| {
+        p.canonicalize()
+            .map_err(|e| format!("cannot resolve {}: {e}", p.display()))
+    };
+    let root = canonical(project_root())?;
+    let cwd = canonical(env::current_dir().map_err(|e| e.to_string())?)?;
+    let folder = cwd
+        .strip_prefix(&root)
+        .ok()
+        .and_then(|p| p.iter().next())
+        .and_then(|name| name.to_str())
+        .filter(|name| root.join(name).join("kernel").join("Cargo.toml").exists());
+    Ok(folder.unwrap_or(LATEST_VERSION).to_string())
+}
+
 /// 커널 ELF를 빌드하고 raw 바이너리 이미지로 변환한다.
 fn build(for_qemu: bool) -> Result<PathBuf> {
     let root = project_root();
+    let version = version()?;
+    // 패키지 이름에는 점을 쓸 수 없다: v0.1 → kernel-v0-1
+    let package = format!("kernel-{}", version.replace('.', "-"));
+    println!("kernel version: {version}");
 
     let mut cargo = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo
         .current_dir(&root)
-        .args(["build", "-p", "kernel", "--release", "--target", TARGET]);
+        .args(["build", "-p", &package, "--release", "--target", TARGET]);
     if for_qemu {
         cargo.args(["--features", "qemu"]);
     }
@@ -58,8 +84,10 @@ fn build(for_qemu: bool) -> Result<PathBuf> {
         .join("target")
         .join(TARGET)
         .join("release")
-        .join("kernel");
-    let img = root.join("target").join(if for_qemu {
+        .join(&package);
+    let out_dir = root.join("target").join(&version);
+    fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+    let img = out_dir.join(if for_qemu {
         "kernel8-qemu.img"
     } else {
         "kernel8.img"
@@ -100,7 +128,10 @@ fn deploy(dest: Option<&String>) -> Result<()> {
     let img = build(false)?;
     copy(&img, &dest.join("kernel8.img"))?;
     copy(
-        &project_root().join("boot").join("config.txt"),
+        &project_root()
+            .join(version()?)
+            .join("boot")
+            .join("config.txt"),
         &dest.join("config.txt"),
     )?;
 

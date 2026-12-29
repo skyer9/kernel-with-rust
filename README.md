@@ -40,8 +40,12 @@ bye!
 - **QEMU:** `shutdown`을 입력하면 QEMU 프로세스가 종료됩니다.
 - **실기기:** `shutdown`을 입력하면 보드가 halt 상태로 멈춥니다. Linux에서 `poweroff`를 실행한 것과 같은 상태입니다.
 
-실행 방법과 코드 설명은 [GUIDE_0.2.md](GUIDE_0.2.md)에 자세히 있습니다.
-v0.1(10초 뒤 자동 종료)의 설명과 Pi 4용 코드는 [GUIDE_0.1.md](GUIDE_0.1.md)에 있습니다. `v0.1-boot` 태그의 코드는 Pi 3용입니다.
+버전마다 소스 코드 폴더와 설명 문서가 따로 있습니다.
+
+| 버전 | 소스 코드 | 설명 |
+|---|---|---|
+| v0.1 | [v0.1/kernel/src](v0.1/kernel/src/) | [GUIDE_0.1.md](GUIDE_0.1.md) |
+| v0.2 | [v0.2/kernel/src](v0.2/kernel/src/) | [GUIDE_0.2.md](GUIDE_0.2.md) |
 
 ## 준비물
 
@@ -64,13 +68,22 @@ winget install SoftwareFreedomConservancy.QEMU
 
 ## 사용법
 
+**명령을 실행한 폴더의 버전**이 빌드됩니다. `v0.1` 폴더에서는 v0.1이, 최상위 폴더와 `v0.2` 폴더에서는 v0.2가 빌드됩니다.
+
 ```powershell
 cargo xtask qemu        # QEMU(raspi4b)에서 빌드하고 실행. 현재 터미널로 입출력
 cargo xtask qemu -display gtk   # 위와 같고, 보드의 화면을 창으로 표시 (키보드가 없으므로 입력은 터미널에)
 # USB 키보드와 화면 연결. QEMU 창에서 바로 타이핑
 cargo xtask qemu -device qemu-xhci,id=x,bus=pcie.1 -device usb-kbd,bus=x.0 -display gtk
-cargo xtask build       # 실기기용 이미지 target/kernel8.img 생성
+cargo xtask build       # 실기기용 이미지 target/v0.2/kernel8.img 생성
 cargo xtask deploy E:\  # 실기기용으로 빌드해서 SD 카드(E:)에 kernel8.img, config.txt 복사
+```
+
+v0.1을 실행하려면 폴더만 옮기면 됩니다.
+
+```powershell
+cd v0.1
+cargo xtask qemu
 ```
 
 `cargo xtask qemu` 뒤에 붙인 인자는 QEMU에 그대로 전달됩니다 (예: `cargo xtask qemu -d int`).
@@ -85,10 +98,12 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
 
 ## 작동 원리
 
-### 1. 부팅 ([kernel/src/arch/aarch64/boot.s](kernel/src/arch/aarch64/boot.s))
+최신 버전인 v0.2의 코드를 기준으로 설명합니다.
+
+### 1. 부팅 ([v0.2/kernel/src/arch/aarch64/boot.s](v0.2/kernel/src/arch/aarch64/boot.s))
 
 1. 전원이 들어오면 ARM CPU가 아니라 **GPU(VideoCore)** 가 먼저 깨어납니다. GPU는 보드의 EEPROM에 있는 부트로더를 실행하고, 부트로더가 SD 카드의 `start4.elf` 펌웨어를 실행합니다.
-2. 펌웨어가 [boot/config.txt](boot/config.txt)를 읽습니다. `arm_64bit=1`이므로 `kernel8.img`를 메모리 `0x80000`에 올리고 ARM 코어 4개를 깨웁니다.
+2. 펌웨어가 [v0.2/boot/config.txt](v0.2/boot/config.txt)를 읽습니다. `arm_64bit=1`이므로 `kernel8.img`를 메모리 `0x80000`에 올리고 ARM 코어 4개를 깨웁니다.
 3. 코어들은 **EL2 권한에서, MMU와 캐시가 꺼진 상태로** `_start`부터 실행합니다.
 4. `_start`는 다음 순서로 Rust 코드가 돌 수 있는 환경을 만듭니다.
    - `MPIDR_EL1`로 코어 번호를 확인해서 코어 1~3은 `wfe` 루프에 재웁니다.
@@ -96,21 +111,21 @@ QEMU가 PATH에 없으면 `C:\Program Files\qemu`에서 찾고, 환경변수 `QE
    - 스택 포인터를 `0x80000`으로 설정합니다. 스택은 커널 이미지 아래쪽으로 자랍니다.
    - `_start_rust` → `kernel_main`으로 점프합니다.
 
-메모리 배치는 링커 스크립트 [kernel/link.ld](kernel/link.ld)가 정합니다. `_start`가 반드시 `0x80000`에 오도록 맨 앞에 배치합니다.
+메모리 배치는 링커 스크립트 [v0.2/kernel/link.ld](v0.2/kernel/link.ld)가 정합니다. `_start`가 반드시 `0x80000`에 오도록 맨 앞에 배치합니다.
 
-### 2. 시리얼 출력 ([kernel/src/drivers/](kernel/src/drivers/))
+### 2. 시리얼 출력 ([v0.2/kernel/src/drivers/](v0.2/kernel/src/drivers/))
 
 - **MMIO:** 주변장치는 특정 메모리 주소에 매핑되어 있습니다. BCM2711에서는 `0xFE00_0000`부터입니다. `read_volatile`/`write_volatile`로 그 주소를 읽고 쓰면 장치를 제어할 수 있습니다 (`mmio.rs`).
 - **GPIO:** GPIO14/15 핀의 기능을 ALT0로 바꿔 PL011 UART에 연결합니다. 케이블이 없을 때 가짜 입력이 들어오지 않도록 풀업도 켭니다 (`gpio.rs`).
 - **PL011 UART:** 통신 속도(115200)와 데이터 형식(8N1)을 설정하고, 송신 FIFO가 비면 한 바이트씩 씁니다 (`uart_pl011.rs`).
 - **console:** `core::fmt::Write`를 구현해서 `println!` 매크로로 서식 있는 문자열을 출력합니다.
 
-### 3. 시간 재기 ([kernel/src/arch/aarch64/timer.rs](kernel/src/arch/aarch64/timer.rs))
+### 3. 시간 재기 ([v0.2/kernel/src/arch/aarch64/timer.rs](v0.2/kernel/src/arch/aarch64/timer.rs))
 
 ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가하는 카운터이고, `CNTFRQ_EL0`는 그 주파수입니다 (실기기 54MHz, QEMU 62.5MHz).
 `경과 시간 = 카운터 증가량 / 주파수`로 계산합니다. `uptime` 명령과 메일박스의 응답 제한 시간에 사용합니다.
 
-### 4. 종료와 재부팅 ([kernel/src/bsp/raspberrypi/power.rs](kernel/src/bsp/raspberrypi/power.rs))
+### 4. 종료와 재부팅 ([v0.2/kernel/src/bsp/raspberrypi/power.rs](v0.2/kernel/src/bsp/raspberrypi/power.rs))
 
 라즈베리파이에는 소프트웨어로 전원을 끊는 회로가 없습니다. 그래서 환경별로 다르게 처리하고, cargo feature로 고릅니다.
 
@@ -118,26 +133,26 @@ ARM Generic Timer를 사용합니다. `CNTPCT_EL0`는 일정한 속도로 증가
 - **QEMU (`--features qemu`):** semihosting의 `SYS_EXIT` 호출로 QEMU 프로세스를 종료합니다. `cargo xtask qemu`가 이 feature를 자동으로 켭니다.
 - **재부팅 (`reboot`):** "partition 63" 표시 없이 워치독 리셋만 일으킵니다. QEMU도 워치독을 에뮬레이션하므로 양쪽이 같은 코드를 씁니다.
 
-### 5. 메일박스 ([kernel/src/drivers/mailbox.rs](kernel/src/drivers/mailbox.rs))
+### 5. 메일박스 ([v0.2/kernel/src/drivers/mailbox.rs](v0.2/kernel/src/drivers/mailbox.rs))
 
 GPU 펌웨어에 요청을 보내는 통로입니다. 메모리에 요청 버퍼를 만들고 그 주소를 메일박스 레지스터에 쓰면, 펌웨어가 같은 버퍼에 응답을 채워 줍니다.
 보드 리비전과 메모리 크기를 조회하고, 프레임버퍼를 할당받는 데 사용합니다. 메모리 크기는 GPU에 할당된 몫을 뺀 값이라 환경마다 다릅니다 (QEMU는 960 MiB).
 
-### 6. 화면 출력 ([kernel/src/console/](kernel/src/console/))
+### 6. 화면 출력 ([v0.2/kernel/src/console/](v0.2/kernel/src/console/))
 
-- **프레임버퍼** ([framebuffer.rs](kernel/src/drivers/framebuffer.rs)): 메일박스로 1024×768, 32비트 화면을 요청하면 펌웨어가 메모리 영역을 내줍니다. 그 메모리에 색상 값을 쓰면 해당 픽셀이 바뀝니다.
-- **폰트** ([font.rs](kernel/src/console/font.rs)): 글자마다 8×8 비트맵이 있고, 비트가 1인 자리에 점을 찍습니다. 세로로 2배 늘려 8×16으로 그리므로 128칸 × 48줄이 나옵니다. ASCII만 지원하고 한글은 `?`로 표시합니다. 폰트는 퍼블릭 도메인인 [font8x8](https://github.com/dhepper/font8x8)을 사용합니다.
-- **스크롤** ([screen.rs](kernel/src/console/screen.rs)): 화면에 있는 글자를 따로 기억해 두고, 스크롤할 때 바뀐 칸만 다시 그립니다. 캐시가 꺼져 있어 픽셀을 읽고 옮기는 방식은 느리기 때문입니다.
+- **프레임버퍼** ([framebuffer.rs](v0.2/kernel/src/drivers/framebuffer.rs)): 메일박스로 1024×768, 32비트 화면을 요청하면 펌웨어가 메모리 영역을 내줍니다. 그 메모리에 색상 값을 쓰면 해당 픽셀이 바뀝니다.
+- **폰트** ([font.rs](v0.2/kernel/src/console/font.rs)): 글자마다 8×8 비트맵이 있고, 비트가 1인 자리에 점을 찍습니다. 세로로 2배 늘려 8×16으로 그리므로 128칸 × 48줄이 나옵니다. ASCII만 지원하고 한글은 `?`로 표시합니다. 폰트는 퍼블릭 도메인인 [font8x8](https://github.com/dhepper/font8x8)을 사용합니다.
+- **스크롤** ([screen.rs](v0.2/kernel/src/console/screen.rs)): 화면에 있는 글자를 따로 기억해 두고, 스크롤할 때 바뀐 칸만 다시 그립니다. 캐시가 꺼져 있어 픽셀을 읽고 옮기는 방식은 느리기 때문입니다.
 
 `println!`은 UART와 화면 양쪽으로 출력합니다. 화면을 준비하지 못하면 UART로만 출력하고 계속 진행합니다.
 
-### 7. 셸 ([kernel/src/shell/](kernel/src/shell/))
+### 7. 셸 ([v0.2/kernel/src/shell/](v0.2/kernel/src/shell/))
 
-- **줄 입력** ([line_editor.rs](kernel/src/shell/line_editor.rs)): 한 글자씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
-- **입력 장치** ([input.rs](kernel/src/shell/input.rs)): 시리얼과 USB 키보드가 같은 `InputDevice` trait을 구현합니다. 셸은 두 장치를 번갈아 확인하므로 어디에서 온 입력인지 구분하지 않습니다.
-- **명령 실행** ([mod.rs](kernel/src/shell/mod.rs)): 명령 표에서 이름이 같은 항목을 찾아 함수를 호출합니다. 표에 항목을 추가하면 새 명령이 생기고 `help`에도 자동으로 나옵니다.
+- **줄 입력** ([line_editor.rs](v0.2/kernel/src/shell/line_editor.rs)): 한 글자씩 읽어 버퍼에 모으고, 입력한 글자를 되돌려 보여 줍니다(echo). Enter, 백스페이스, Ctrl+C(줄 취소)를 처리하고 방향키 같은 특수키는 무시합니다. 한 줄은 72자까지입니다.
+- **입력 장치** ([input.rs](v0.2/kernel/src/shell/input.rs)): 시리얼과 USB 키보드가 같은 `InputDevice` trait을 구현합니다. 셸은 두 장치를 번갈아 확인하므로 어디에서 온 입력인지 구분하지 않습니다.
+- **명령 실행** ([mod.rs](v0.2/kernel/src/shell/mod.rs)): 명령 표에서 이름이 같은 항목을 찾아 함수를 호출합니다. 표에 항목을 추가하면 새 명령이 생기고 `help`에도 자동으로 나옵니다.
 
-### 8. USB ([kernel/src/drivers/usb/](kernel/src/drivers/usb/))
+### 8. USB ([v0.2/kernel/src/drivers/usb/](v0.2/kernel/src/drivers/usb/))
 
 Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 
@@ -146,28 +161,28 @@ Pi 4에는 USB 컨트롤러가 두 개 있습니다.
 | **DWC2** (칩 내장) | USB-C (전원 단자) | 지원 |
 | **xHCI** (VL805, PCIe로 연결) | USB-A 4개 | 지원 (USB 2 장치만) |
 
-**PCIe** ([pcie.rs](kernel/src/drivers/pcie.rs)): 부팅할 때 PCIe 컨트롤러를 리셋하고, ARM과 장치가 서로의 메모리를 볼 수 있는 주소 창을 연 뒤, 연결된 장치의 레지스터를 `0x6_0000_0000`에 배치합니다. 그러면 xHCI의 레지스터도 다른 주변장치처럼 읽고 쓸 수 있습니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
+**PCIe** ([pcie.rs](v0.2/kernel/src/drivers/pcie.rs)): 부팅할 때 PCIe 컨트롤러를 리셋하고, ARM과 장치가 서로의 메모리를 볼 수 있는 주소 창을 연 뒤, 연결된 장치의 레지스터를 `0x6_0000_0000`에 배치합니다. 그러면 xHCI의 레지스터도 다른 주변장치처럼 읽고 쓸 수 있습니다. VL805의 펌웨어는 메일박스로 GPU에 부탁해 올립니다.
 
-xHCI에서 먼저 키보드를 찾고, 없으면 DWC2에서 찾습니다. 장치 열거, 허브, 키보드 코드는 [host.rs](kernel/src/drivers/usb/host.rs)를 통해 두 컨트롤러에서 함께 씁니다.
+xHCI에서 먼저 키보드를 찾고, 없으면 DWC2에서 찾습니다. 장치 열거, 허브, 키보드 코드는 [host.rs](v0.2/kernel/src/drivers/usb/host.rs)를 통해 두 컨트롤러에서 함께 씁니다.
 
-**xHCI** ([xhci/](kernel/src/drivers/usb/xhci/mod.rs)): 커널이 할 일을 메모리의 순환 목록(링)에 적고 알리면, 컨트롤러가 읽어서 처리한 뒤 결과를 이벤트 링에 적습니다. 장치의 주소 배정, 재시도, 분할 전송, 전송 시점은 컨트롤러가 맡습니다. SuperSpeed(USB 3) 장치는 지원하지 않고 알림만 출력합니다.
+**xHCI** ([xhci/](v0.2/kernel/src/drivers/usb/xhci/mod.rs)): 커널이 할 일을 메모리의 순환 목록(링)에 적고 알리면, 컨트롤러가 읽어서 처리한 뒤 결과를 이벤트 링에 적습니다. 장치의 주소 배정, 재시도, 분할 전송, 전송 시점은 컨트롤러가 맡습니다. SuperSpeed(USB 3) 장치는 지원하지 않고 알림만 출력합니다.
 
-**DWC2 준비** ([dwc2/mod.rs](kernel/src/drivers/usb/dwc2/mod.rs)): 부팅할 때 다음 순서로 준비합니다.
+**DWC2 준비** ([dwc2/mod.rs](v0.2/kernel/src/drivers/usb/dwc2/mod.rs)): 부팅할 때 다음 순서로 준비합니다.
 
 1. 메일박스로 USB 전원을 켜고, 버전 레지스터를 읽어 DWC2가 맞는지 확인합니다.
 2. 코어를 리셋하고 **호스트 모드**로 바꿉니다. DWC2는 USB 장치 역할도 할 수 있는 컨트롤러이기 때문입니다.
 3. 컨트롤러 내부의 FIFO 메모리를 수신용과 송신용으로 나눕니다.
 4. 루트 포트에 전원을 넣고, 장치가 있으면 리셋 신호를 보낸 뒤 통신 속도를 읽습니다.
 
-**DWC2 전송** ([dwc2/channel.rs](kernel/src/drivers/usb/dwc2/channel.rs)): 상대 장치의 주소, 크기, 메모리 주소를 레지스터에 적으면 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 씁니다(DMA). 장치를 제어하는 컨트롤 전송은 요청(SETUP) → 데이터 → 상태 확인의 세 단계입니다.
+**DWC2 전송** ([dwc2/channel.rs](v0.2/kernel/src/drivers/usb/dwc2/channel.rs)): 상대 장치의 주소, 크기, 메모리 주소를 레지스터에 적으면 컨트롤러가 패킷을 주고받으며 메모리를 직접 읽고 씁니다(DMA). 장치를 제어하는 컨트롤 전송은 요청(SETUP) → 데이터 → 상태 확인의 세 단계입니다.
 
-**장치 열거** ([device.rs](kernel/src/drivers/usb/device.rs)): 새 장치는 모두 주소 0으로 응답합니다. 그래서 하나씩 고유한 주소를 주고, 장치가 자신을 설명하는 데이터(디스크립터)를 읽어 제조사/제품 번호와 기능을 알아낸 뒤, 설정을 선택해 사용할 수 있게 합니다.
+**장치 열거** ([device.rs](v0.2/kernel/src/drivers/usb/device.rs)): 새 장치는 모두 주소 0으로 응답합니다. 그래서 하나씩 고유한 주소를 주고, 장치가 자신을 설명하는 데이터(디스크립터)를 읽어 제조사/제품 번호와 기능을 알아낸 뒤, 설정을 선택해 사용할 수 있게 합니다.
 
-**허브** ([hub.rs](kernel/src/drivers/usb/hub.rs), [bus.rs](kernel/src/drivers/usb/bus.rs)): 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
+**허브** ([hub.rs](v0.2/kernel/src/drivers/usb/hub.rs), [bus.rs](v0.2/kernel/src/drivers/usb/bus.rs)): 허브의 각 포트에 전원을 넣고, 연결된 장치를 하나씩 리셋해 열거합니다. 그 장치가 또 허브이면 같은 일을 반복합니다. 장치는 16개까지 지원합니다.
 
-**DWC2 분할 전송** ([dwc2/split.rs](kernel/src/drivers/usb/dwc2/split.rs)): 고속(480 Mbit/s) 허브에 연결된 느린(1.5 또는 12 Mbit/s) 장치와는 직접 통신할 수 없습니다. 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
+**DWC2 분할 전송** ([dwc2/split.rs](v0.2/kernel/src/drivers/usb/dwc2/split.rs)): 고속(480 Mbit/s) 허브에 연결된 느린(1.5 또는 12 Mbit/s) 장치와는 직접 통신할 수 없습니다. 이때는 허브에 패킷을 맡기고, 나중에 결과를 물어보는 두 단계로 통신합니다. QEMU의 허브는 느린 허브라서 이 코드가 실행되지 않습니다.
 
-**키보드** ([keyboard/](kernel/src/drivers/usb/keyboard/), [dwc2/poll.rs](kernel/src/drivers/usb/dwc2/poll.rs)): 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾸고, 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 키보드는 "지금 눌려 있는 키 목록"을 보내므로, 직전 목록과 비교해 새로 눌린 키만 문자로 바꿉니다. 누르고 있을 때의 반복 입력도 커널이 만듭니다. US 자판만 지원하고, Caps Lock은 동작하지만 표시등은 켜지지 않습니다.
+**키보드** ([keyboard/](v0.2/kernel/src/drivers/usb/keyboard/), [dwc2/poll.rs](v0.2/kernel/src/drivers/usb/dwc2/poll.rs)): 키보드를 고정된 8바이트 형식(부트 프로토콜)으로 바꾸고, 10ms 이하의 간격으로 새 입력이 있는지 묻습니다. 키보드는 "지금 눌려 있는 키 목록"을 보내므로, 직전 목록과 비교해 새로 눌린 키만 문자로 바꿉니다. 누르고 있을 때의 반복 입력도 커널이 만듭니다. US 자판만 지원하고, Caps Lock은 동작하지만 표시등은 켜지지 않습니다.
 
 USB 초기화에 실패해도 오류만 출력하고 셸은 계속 실행됩니다.
 
@@ -181,23 +196,27 @@ USB 초기화에 실패해도 오류만 출력하고 셸은 계속 실행됩니�
 
 ```
 kernel-with-rust/
-├─ Cargo.toml              workspace (kernel, xtask)
-├─ rust-toolchain.toml     Rust 버전, 타깃, 컴포넌트 고정
-├─ .cargo/config.toml      `cargo xtask` 별칭
-├─ boot/config.txt         Raspberry Pi 펌웨어 설정
-├─ kernel/
-│  ├─ build.rs             링커 스크립트 연결
-│  ├─ link.ld              메모리 배치 (0x80000 시작)
-│  └─ src/
-│     ├─ main.rs           kernel_main: 초기화 후 셸 실행
-│     ├─ panic.rs          패닉 처리
-│     ├─ shell/            줄 입력, 명령 실행
-│     ├─ console/          print!/println!, 화면 콘솔, 폰트
-│     ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
-│     ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
-│     └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011, pcie, usb
-├─ xtask/                  빌드/실행/배포 도우미
-└─ docs/ROADMAP.md         v0.2 이후 계획
+├─ Cargo.toml                 workspace (v0.1/kernel, v0.2/kernel, xtask)
+├─ rust-toolchain.toml        Rust 버전, 타깃, 컴포넌트 고정
+├─ .cargo/config.toml         `cargo xtask` 별칭
+├─ v0.1/                      부팅 → 10초 대기 → 종료 (v0.2와 같은 구조)
+│  ├─ boot/config.txt
+│  └─ kernel/
+├─ v0.2/                      화면 + USB 키보드 + 셸
+│  ├─ boot/config.txt         Raspberry Pi 펌웨어 설정
+│  └─ kernel/
+│     ├─ build.rs             링커 스크립트 연결
+│     ├─ link.ld              메모리 배치 (0x80000 시작)
+│     └─ src/
+│        ├─ main.rs           kernel_main: 초기화 후 셸 실행
+│        ├─ panic.rs          패닉 처리
+│        ├─ shell/            줄 입력, 명령 실행
+│        ├─ console/          print!/println!, 화면 콘솔, 폰트
+│        ├─ arch/aarch64/     CPU 의존 코드: boot.s, cpu, timer
+│        ├─ bsp/raspberrypi/  보드 의존 코드: 주변장치 주소, 종료
+│        └─ drivers/          mmio, gpio, mailbox, framebuffer, uart_pl011, pcie, usb
+├─ xtask/                     빌드/실행/배포 도우미 (두 버전이 함께 사용)
+└─ docs/ROADMAP.md            v0.2 이후 계획
 ```
 
 **`arch`와 `bsp`를 나눈 이유:** CPU 아키텍처(AArch64)에만 의존하는 코드와 보드(Raspberry Pi 4)에만 의존하는 코드를 분리했습니다. 나중에 다른 보드를 지원할 때 `bsp`만 바꾸면 됩니다.
