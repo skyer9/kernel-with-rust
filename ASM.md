@@ -36,15 +36,15 @@
 
 레지스터는 CPU 안에 있는 작은 저장 공간입니다. 계산은 레지스터에서만 하고, 메모리의 값은 레지스터로 읽어 온 뒤에 씁니다.
 
-| 이름 | 용도 |
-|---|---|
-| `x0`~`x30` | 64비트 범용 레지스터 31개 |
-| `w0`~`w30` | `x0`~`x30` 의 아래쪽 32비트. `w`에 쓰면 위쪽 32비트는 0이 됨 |
-| `xzr`, `wzr` | 읽으면 항상 0, 쓰면 버려짐 |
-| `sp` | 스택 포인터. 16의 배수여야 함 |
-| `pc` | 실행 중인 명령의 주소. 직접 쓸 수 없고 분기 명령으로 바꿈 |
-| `x30` (`lr`) | 함수가 끝나면 돌아갈 주소 |
-| N, Z, C, V 플래그 | `cmp`의 결과. 조건 분기가 사용 |
+| 이름 | 원래 용어 | 용도 |
+|---|---|---|
+| `x0`~`x30` | e**x**tended word (64비트) | 64비트 범용 레지스터 31개 |
+| `w0`~`w30` | **w**ord (32비트) | `x0`~`x30` 의 아래쪽 32비트. `w`에 쓰면 위쪽 32비트는 0이 됨 |
+| `xzr`, `wzr` | **Z**ero **R**egister | 읽으면 항상 0, 쓰면 버려짐 |
+| `sp` | **S**tack **P**ointer | 스택 포인터. 16의 배수여야 함 |
+| `pc` | **P**rogram **C**ounter | 실행 중인 명령의 주소. 직접 쓸 수 없고 분기 명령으로 바꿈 |
+| `x30` (`lr`) | **L**ink **R**egister | 함수가 끝나면 돌아갈 주소 |
+| N, Z, C, V 플래그 | **N**egative, **Z**ero, **C**arry, o**V**erflow | `cmp`의 결과. 조건 분기가 사용 |
 
 ### x와 w에 들어가는 값
 
@@ -239,62 +239,64 @@ CPU의 설정과 상태를 담은 레지스터입니다. `ldr`이나 `mov`로는
 
 시스템 레지스터는 **코어마다 따로** 있습니다. 그래서 같은 설정을 코어 4개가 각각 해야 합니다.
 
+표의 "원래 용어"는 [3장](#3-기본-명령)처럼 굵은 글자가 이름에 쓰인 부분입니다. 여러 레지스터에 붙는 `_EL0`, `_EL1`, `_EL2`는 뺐습니다. `MPIDR`의 `ID`는 공식 이름에 나오지 않지만 **ID**entification(식별)을 뜻합니다.
+
 ### CPU 상태
 
-| 레지스터 | 내용 |
-|---|---|
-| `CurrentEL` | 현재 예외 레벨 (비트 3:2) |
-| `MPIDR_EL1` | 코어 번호 (Pi 4에서는 비트 1:0) |
-| `MIDR_EL1` | CPU의 종류 |
-| `SPSel` | `sp`로 쓸 레지스터 ([2장](#2-레지스터)) |
-| `DAIF` | 예외를 막는 비트 4개: D(디버그), A(SError), I(IRQ), F(FIQ). 1이면 막음 |
-| `DAIFSet`, `DAIFClr` | `DAIF`의 일부만 켜거나 끔. `msr DAIFClr, #0b0010`은 IRQ 허용 |
+| 레지스터 | 원래 용어 | 내용 |
+|---|---|---|
+| `CurrentEL` | **Current** **E**xception **L**evel | 현재 예외 레벨 (비트 3:2) |
+| `MPIDR_EL1` | **M**ulti**p**rocessor Affinity **R**egister | 코어 번호 (Pi 4에서는 비트 1:0) |
+| `MIDR_EL1` | **M**ain **ID** **R**egister | CPU의 종류 |
+| `SPSel` | **S**tack **P**ointer **Sel**ect | `sp`로 쓸 레지스터 ([2장](#2-레지스터)) |
+| `DAIF` | **D**ebug, SError(**A**synchronous), **I**RQ, **F**IQ | 예외를 막는 비트 4개: D(디버그), A(SError), I(IRQ), F(FIQ). 1이면 막음 |
+| `DAIFSet`, `DAIFClr` | `DAIF` **Set** / `DAIF` **Cl**ea**r** | `DAIF`의 일부만 켜거나 끔. `msr DAIFClr, #0b0010`은 IRQ 허용 |
 
 ### 예외
 
-| 레지스터 | 내용 |
-|---|---|
-| `VBAR_EL1` | 예외 벡터 표의 주소 |
-| `ELR_EL1` | 예외가 끝나면 돌아갈 주소 |
-| `SPSR_EL1` | 예외가 나기 전의 CPU 상태 (플래그, `DAIF`, 예외 레벨) |
-| `ESR_EL1` | 예외의 원인 |
-| `FAR_EL1` | 접근하려다 실패한 메모리 주소 |
+| 레지스터 | 원래 용어 | 내용 |
+|---|---|---|
+| `VBAR_EL1` | **V**ector **B**ase **A**ddress **R**egister | 예외 벡터 표의 주소 |
+| `ELR_EL1` | **E**xception **L**ink **R**egister | 예외가 끝나면 돌아갈 주소 |
+| `SPSR_EL1` | **S**aved **P**rogram **S**tatus **R**egister | 예외가 나기 전의 CPU 상태 (플래그, `DAIF`, 예외 레벨) |
+| `ESR_EL1` | **E**xception **S**yndrome **R**egister | 예외의 원인 |
+| `FAR_EL1` | **F**ault **A**ddress **R**egister | 접근하려다 실패한 메모리 주소 |
 
 ### 메모리
 
-| 레지스터 | 내용 |
-|---|---|
-| `SCTLR_EL1` | MMU와 캐시를 켜는 스위치 |
-| `TTBR0_EL1` | 페이지 테이블의 주소 |
-| `TCR_EL1` | 가상 주소의 크기, 페이지의 크기 |
-| `MAIR_EL1` | 캐시 방식의 목록. 페이지 테이블은 이 목록의 번호를 씀 |
+| 레지스터 | 원래 용어 | 내용 |
+|---|---|---|
+| `SCTLR_EL1` | **S**ystem **C**on**t**ro**l** **R**egister | MMU와 캐시를 켜는 스위치 |
+| `TTBR0_EL1` | **T**ranslation **T**able **B**ase **R**egister **0** | 페이지 테이블의 주소 |
+| `TCR_EL1` | **T**ranslation **C**ontrol **R**egister | 가상 주소의 크기, 페이지의 크기 |
+| `MAIR_EL1` | **M**emory **A**ttribute **I**ndirection **R**egister | 캐시 방식의 목록. 페이지 테이블은 이 목록의 번호를 씀 |
 
 ### 타이머
 
-| 레지스터 | 내용 |
-|---|---|
-| `CNTFRQ_EL0` | 카운터의 주파수 |
-| `CNTPCT_EL0` | 현재 카운터 값 |
-| `CNTP_CVAL_EL0` | 카운터가 이 값이 되면 인터럽트 발생 |
-| `CNTP_CTL_EL0` | 타이머 켜기, 끄기 |
+| 레지스터 | 원래 용어 | 내용 |
+|---|---|---|
+| `CNTFRQ_EL0` | **C**ou**nt**er-timer **Fr**e**q**uency | 카운터의 주파수 |
+| `CNTPCT_EL0` | **C**ou**nt**er-timer **P**hysical **C**oun**t** | 현재 카운터 값 |
+| `CNTP_CVAL_EL0` | **C**ou**nt**er-timer **P**hysical Timer **C**ompare**Val**ue | 카운터가 이 값이 되면 인터럽트 발생 |
+| `CNTP_CTL_EL0` | **C**ou**nt**er-timer **P**hysical Timer **C**on**t**ro**l** | 타이머 켜기, 끄기 |
 
 ### EL2에서 EL1으로 내려갈 때만 쓰는 것
 
-| 레지스터 | 내용 |
-|---|---|
-| `HCR_EL2` | EL1을 64비트로 실행할지, EL1의 동작을 EL2가 가로챌지 |
-| `CNTHCTL_EL2`, `CNTVOFF_EL2` | EL1의 타이머 사용 허용, 가상 카운터의 차이 |
-| `VPIDR_EL2`, `VMPIDR_EL2` | EL1에서 `MIDR_EL1`, `MPIDR_EL1`을 읽으면 보일 값 |
-| `SPSR_EL2`, `ELR_EL2` | `eret`으로 내려갈 때의 CPU 상태와 주소 |
+| 레지스터 | 원래 용어 | 내용 |
+|---|---|---|
+| `HCR_EL2` | **H**ypervisor **C**onfiguration **R**egister | EL1을 64비트로 실행할지, EL1의 동작을 EL2가 가로챌지 |
+| `CNTHCTL_EL2`, `CNTVOFF_EL2` | **C**ou**nt**er-timer **H**ypervisor **C**on**t**ro**l** / **C**ou**nt**er-timer **V**irtual **Off**set | EL1의 타이머 사용 허용, 가상 카운터의 차이 |
+| `VPIDR_EL2`, `VMPIDR_EL2` | **V**irtualization **P**rocessor **ID** **R**egister / **V**irtualization **M**ulti**p**rocessor **ID** **R**egister | EL1에서 `MIDR_EL1`, `MPIDR_EL1`을 읽으면 보일 값 |
+| `SPSR_EL2`, `ELR_EL2` | `SPSR_EL1`, `ELR_EL1`과 같음 (EL2용) | `eret`으로 내려갈 때의 CPU 상태와 주소 |
 
-**예: `HCR_EL2` 설정하기.** EL2는 원래 하이퍼바이저의 자리라서, `HCR_EL2`(**H**ypervisor **C**onfiguration **R**egister)에는 EL1을 감시하는 스위치가 모여 있습니다. 그중 몇 개만 보면 다음과 같습니다.
+**예: `HCR_EL2` 설정하기.** EL2는 원래 하이퍼바이저의 자리라서, `HCR_EL2`에는 EL1을 감시하는 스위치가 모여 있습니다. 그중 몇 개만 보면 다음과 같습니다.
 
-| 비트 | 이름 | 1이면 | 이 커널 |
-|---|---|---|---|
-| 31 | `RW` | EL1을 64비트(AArch64)로 실행. 0이면 32비트 | 1 |
-| 13 | `TWI` | EL1이 `wfi`로 잠들려 하면 EL2로 예외 발생 | 0 |
-| 4 | `IMO` | IRQ를 EL1이 아니라 EL2가 받음 | 0 |
-| 0 | `VM` | EL1의 주소를 EL2의 페이지 테이블로 한 번 더 변환 | 0 |
+| 비트 | 이름 | 원래 용어 | 1이면 | 이 커널 |
+|---|---|---|---|---|
+| 31 | `RW` | **R**egister **W**idth | EL1을 64비트(AArch64)로 실행. 0이면 32비트 | 1 |
+| 13 | `TWI` | **T**rap **W**F**I** | EL1이 `wfi`로 잠들려 하면 EL2로 예외 발생 | 0 |
+| 4 | `IMO` | **I**RQ **M**ask **O**verride | IRQ를 EL1이 아니라 EL2가 받음 | 0 |
+| 0 | `VM` | **V**irtual **M**achine (공식 설명은 Virtualization enable) | EL1의 주소를 EL2의 페이지 테이블로 한 번 더 변환 | 0 |
 
 이 커널은 하이퍼바이저를 쓰지 않으므로 `RW`만 켭니다. boot.s의 코드입니다.
 
