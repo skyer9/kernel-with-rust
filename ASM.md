@@ -422,7 +422,7 @@ unsafe { asm!("mrs {}, MPIDR_EL1", out(reg) mpidr, options(nomem, nostack)) };
 
 ## 9. boot.s 읽기
 
-[boot.s](v0.5/kernel/src/arch/aarch64/boot.s)에는 입구가 두 개 있고, EL1으로 내려가는 코드를 함께 씁니다. 파일 안의 `C:` 주석은 바로 아래 어셈블리와 같은 일을 하는 C 코드입니다.
+[boot.s](v0.5/kernel/src/arch/aarch64/boot.s)에는 입구가 두 개 있고, EL1으로 내려가는 코드를 함께 씁니다.
 
 ```
 코어 0   : _start           → x20 = .L_primary   ┐
